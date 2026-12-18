@@ -125,6 +125,10 @@ public:
 	// 输入超过 1080p 会先缩一次再解，坐标按比例换算回原图。
 	static std::vector<CodeHit> readCodes(const int w, const int h, const BYTE* data, bool thorough,
 		bool qrOnly = false);
+	// 文本 → 二维码 BGRA 图像（top-down、行紧凑、白底黑码 + 4 模块白边静区）。
+	// 优先 M 级纠错，超出容量时自动降级到 L 级；空文本或超过 QR 上限时返回 false。
+	static bool encodeQrCode(const std::wstring& text, int targetPx,
+		int& outW, int& outH, std::vector<BYTE>& outPixels);
 
 	// —— 光标 ——
 	// 当前光标图形的"实体"中心相对热点的偏移，单位物理像素。

@@ -81,7 +81,8 @@ namespace Ling {
         if (keyCode == 0) return false;
         initMsgWin();
         // 失败的常见原因是 ERROR_HOTKEY_ALREADY_REGISTERED：这个组合已经被别的程序占了
-        return RegisterHotKey(msgHwnd, WM_APP + msgId, modifiers, keyCode) != FALSE;
+        // 加上 MOD_NOREPEAT：按住热键稍久（例如 Alt+V）不会触发连发，避免刚打开剪切板就被第二次 WM_HOTKEY 关掉
+        return RegisterHotKey(msgHwnd, WM_APP + msgId, modifiers | MOD_NOREPEAT, keyCode) != FALSE;
     }
 
     void App::unRegHotKey(const UINT msgId)

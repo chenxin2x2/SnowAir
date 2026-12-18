@@ -295,6 +295,9 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <DisableSpecificWarnings>4005</DisableSpecificWarnings>
     </ClCompile>
+    <ClCompile Include="ThirdParty\qrcodegen\qrcodegen.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="SingleInstance.cpp" />
     <ClCompile Include="Win\AnnotHost.cpp" />
     <ClCompile Include="Win\CapLong.cpp" />
@@ -350,6 +353,7 @@
     <ClInclude Include="App.h" />
     <ClInclude Include="RunLog.h" />
     <ClInclude Include="ThirdParty\fpng\fpng.h" />
+    <ClInclude Include="ThirdParty\qrcodegen\qrcodegen.hpp" />
     <ClInclude Include="Win\RecorderClock.h" />
     <ClInclude Include="Win\MediaWriter.h" />
     <ClInclude Include="SingleInstance.h" />

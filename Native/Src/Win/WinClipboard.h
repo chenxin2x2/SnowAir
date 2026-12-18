@@ -89,6 +89,7 @@ private:
 	// 只有「文字条目附带一张图」才有分区，其余条目一律按整体处理。
 	bool CopyItemPart(const Entry& item, int part);
 	bool PinItem(const Entry& item);
+	bool PinQrForItem(const Entry& item);
 	bool CopyShown(int shownIndex);
 	bool CopyShownPart(int shownIndex, int part);
 	// 单击卡片内容输出（复制/粘贴）后：先让绿描边提示完整显示，再收起面板。
@@ -421,7 +422,7 @@ private:
 	float fadeValue_{ 1.f };         // 根 Visual 的不透明度 0..1
 	bool pendingRestoreFocus_{ false };   // 淡出结束后要不要把焦点还给原窗口
 	int copiedShown_{ -1 };           // 刚复制过的行（绿描边，1.2s 后清掉）
-	int hoverAction_{ 0 };            // 0 无 / 1 复制 / 2 收藏 / 3 置顶 / 4 删除
+	int hoverAction_{ 0 };            // 0 无 / 1 复制 / 2 收藏 / 3 置顶 / 4 删除 / 5 生成二维码
 	int hoverChip_{ -1 };
 	// 分类胶囊横向滚动（「全部」固定不动，其余可滚）
 	float chipScroll_{ 0.f };
@@ -558,7 +559,7 @@ private:
 
 	std::vector<D2D1_RECT_F> rowPlusRects_;
 	std::vector<D2D1_RECT_F> rowPinRects_;
-	D2D1_RECT_F actionRects_[4]{};
+	D2D1_RECT_F actionRects_[5]{};
 	// 滚动条（轨道用于命中，滑块用于绘制/拖拽）
 	D2D1_RECT_F scrollTrackRect_{};
 	D2D1_RECT_F scrollThumbRect_{};

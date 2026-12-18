@@ -13,6 +13,7 @@
 #include <cwchar>
 #include <cstdio>
 #include <mutex>
+#include <optional>
 #include "Util.h"
 #include "RunLog.h"
 #include "ThirdParty/fpng/fpng.h"
@@ -23,6 +24,7 @@
 #include "ColorText.h"
 #include "Win/WinPin.h"
 #include "ReadBarcode.h"
+#include "ThirdParty/qrcodegen/qrcodegen.hpp"
 
 using Microsoft::WRL::ComPtr;
 
@@ -1409,6 +1411,75 @@ std::vector<CodeHit> Util::readCodes(const int w, const int h, const BYTE* data,
 	catch (...) {
 	}
 	return out;
+}
+
+bool Util::encodeQrCode(const std::wstring& text, int targetPx,
+	int& outW, int& outH, std::vector<BYTE>& outPixels)
+{
+	outW = 0;
+	outH = 0;
+	outPixels.clear();
+	if (text.empty()) return false;
+
+	const int utf8Len = WideCharToMultiByte(CP_UTF8, 0, text.data(), (int)text.size(),
+		nullptr, 0, nullptr, nullptr);
+	if (utf8Len <= 0 || utf8Len > 2953) return false;
+	std::string utf8((size_t)utf8Len, '\0');
+	WideCharToMultiByte(CP_UTF8, 0, text.data(), (int)text.size(),
+		utf8.data(), utf8Len, nullptr, nullptr);
+
+	auto makeQr = [&](qrcodegen::QrCode::Ecc ecc) -> qrcodegen::QrCode {
+		if (utf8.find('\0') == std::string::npos)
+			return qrcodegen::QrCode::encodeText(utf8.c_str(), ecc);
+		std::vector<uint8_t> bytes(utf8.begin(), utf8.end());
+		return qrcodegen::QrCode::encodeBinary(bytes, ecc);
+	};
+
+	std::optional<qrcodegen::QrCode> qr;
+	try {
+		qr.emplace(makeQr(qrcodegen::QrCode::Ecc::MEDIUM));
+	}
+	catch (const qrcodegen::data_too_long&) {
+		try {
+			qr.emplace(makeQr(qrcodegen::QrCode::Ecc::LOW));
+		}
+		catch (...) {
+			return false;
+		}
+	}
+	catch (...) {
+		return false;
+	}
+	if (!qr) return false;
+
+	const int qrSize = qr->getSize();
+	constexpr int kQuiet = 4;
+	const int totalModules = qrSize + kQuiet * 2;
+	if (targetPx < 160) targetPx = 320;
+	// 按模块整数倍缩放，避免非整数插值把黑白边界糊掉；过密时至少保持每模块 4px
+	const int scale = std::clamp(targetPx / totalModules, 4, 16);
+	const int dim = totalModules * scale;
+
+	outPixels.assign((size_t)dim * (size_t)dim * 4, 0xFF);
+	for (int my = 0; my < qrSize; ++my) {
+		for (int mx = 0; mx < qrSize; ++mx) {
+			if (!qr->getModule(mx, my)) continue;
+			const int px0 = (mx + kQuiet) * scale;
+			const int py0 = (my + kQuiet) * scale;
+			for (int dy = 0; dy < scale; ++dy) {
+				BYTE* row = outPixels.data() + ((size_t)(py0 + dy) * (size_t)dim + (size_t)px0) * 4;
+				for (int dx = 0; dx < scale; ++dx) {
+					row[dx * 4 + 0] = 0x00;
+					row[dx * 4 + 1] = 0x00;
+					row[dx * 4 + 2] = 0x00;
+					row[dx * 4 + 3] = 0xFF;
+				}
+			}
+		}
+	}
+	outW = dim;
+	outH = dim;
+	return true;
 }
 
 

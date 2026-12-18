@@ -298,6 +298,8 @@
     "totalCount": "%1 items",
     "currentCount": "Total %1 / %2",
     "pinToScreen": "Pin to screen",
+    "generateQr": "Generate QR Code",
+    "generateQrTooLong": "Text too long for QR code",
     "saveImageAs": "Save image as",
     "saveFileAs": "Save file as"
   },

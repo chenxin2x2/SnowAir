@@ -842,6 +842,26 @@ int RunSelfTest()
 		if (g_log) fwprintf(g_log, L"      最低对比度 = %.2f\n", worst);
 	}
 
+	// —— 二维码编解码闭环（qrcodegen 生成 → ZXing readCodes 还原）——
+	{
+		int qw = 0, qh = 0;
+		std::vector<BYTE> qpx;
+		const std::wstring url = L"https://github.com/CM-idea/SnowAir";
+		const bool encUrl = Util::encodeQrCode(url, 320, qw, qh, qpx);
+		auto urlHits = encUrl ? Util::readCodes(qw, qh, qpx.data(), true, true) : std::vector<CodeHit>{};
+		check(encUrl && qw == qh && qw >= 160 && !urlHits.empty() && urlHits[0].text == url,
+			L"二维码编解码闭环：英文 URL 还原一致");
+
+		const std::wstring zh = L"轻雪 SnowAir 二维码测试 2026";
+		const bool encZh = Util::encodeQrCode(zh, 320, qw, qh, qpx);
+		auto zhHits = encZh ? Util::readCodes(qw, qh, qpx.data(), true, true) : std::vector<CodeHit>{};
+		check(encZh && !zhHits.empty() && zhHits[0].text == zh,
+			L"二维码编解码闭环：中文 UTF-8 还原一致");
+
+		check(!Util::encodeQrCode(L"", 320, qw, qh, qpx), L"二维码编码：空文本安全拒绝");
+		check(!Util::encodeQrCode(std::wstring(3100, L'A'), 320, qw, qh, qpx), L"二维码编码：超长文本安全拒绝");
+	}
+
 	if (g_log)
 	{
 		fwprintf(g_log, L"\n失败项：%d\n", g_fail);

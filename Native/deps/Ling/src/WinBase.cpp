@@ -110,7 +110,7 @@ namespace Ling {
 		this->w = w * dpi;
 		this->h = h * dpi;
 		if (hwnd) {
-			SetWindowPos(hwnd, nullptr, 0, 0, int(this->w), int(this->h), SWP_NOMOVE | SWP_NOZORDER | SWP_NOREDRAW);
+			SetWindowPos(hwnd, nullptr, 0, 0, int(this->w), int(this->h), SWP_NOMOVE | SWP_NOZORDER | SWP_NOREDRAW | SWP_NOACTIVATE);
 		}
 	}
 
@@ -119,7 +119,7 @@ namespace Ling {
 		this->x = x;
 		this->y = y;
 		if (hwnd) {
-			SetWindowPos(hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOREDRAW);
+			SetWindowPos(hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOREDRAW | SWP_NOACTIVATE);
 		}
 	}
 

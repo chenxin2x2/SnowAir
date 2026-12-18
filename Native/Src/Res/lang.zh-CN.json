@@ -298,6 +298,8 @@
     "totalCount": "共 %1 条",
     "currentCount": "共 %1 / %2 条",
     "pinToScreen": "上屏",
+    "generateQr": "生成二维码",
+    "generateQrTooLong": "文本过长，无法生成二维码",
     "saveImageAs": "图片另存为",
     "saveFileAs": "文件另存为"
   },

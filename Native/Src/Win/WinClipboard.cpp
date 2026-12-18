@@ -475,9 +475,11 @@ public:
 	explicit ClipTipWindow(float ownerDpi)
 	{
 		dpi = ownerDpi > 0.f ? ownerDpi : 1.f;
-		createNativeWindow(WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT,
+		createNativeWindow(WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT,
 			WS_POPUP);
+		if (hwnd) SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
 	}
+	LRESULT onHitTest(const POINT) override { return HTTRANSPARENT; }
 	~ClipTipWindow()
 	{
 		// WinBase 析构不销毁 HWND：不关就留一个幽灵窗
@@ -1169,6 +1171,24 @@ void WinClipboard::onCreated()
 			DeleteShown(hover_);
 			return;
 		}
+		if (action == 5)
+		{
+			if (hover_ >= 0 && hover_ < static_cast<int>(shown_.size()))
+			{
+				const auto& entry = items_[static_cast<size_t>(shown_[static_cast<size_t>(hover_)])];
+				if (PinQrForItem(entry))
+				{
+					// 未固定时自动收起面板，避免挡住刚上屏的二维码贴图
+					if (!pinned_) RequestClose(false);
+				}
+				else if (hwnd && actionRects_[4].right > actionRects_[4].left)
+				{
+					// 文本超过 QR 码容量上限：在按钮位置给一句轻量提示
+					ShowTip(Lang::get(L"clip.generateQrTooLong"), actionRects_[4]);
+				}
+			}
+			return;
+		}
 		if (hover_ >= 0)
 		{
 			// 标签行最右边的置顶按钮：置顶/取消置顶，不复制成贴屏，面板也不收起。
@@ -1780,6 +1800,7 @@ void WinClipboard::OpenPanel()
 	if (!hwnd) return;
 	pinned_ = Setting::get() ? Setting::get()->getClipboardPinned() : false;
 	closeQueued_ = false;
+	suppressBlurUntil_ = GetTickCount64() + 350;
 	if (auto* setting = Setting::get()) setting->pruneExpiredClipboardIfDue();
 	LoadCategoryPrefs();
 	filter_ = FirstVisibleCategory();
@@ -3120,8 +3141,9 @@ int WinClipboard::ChipAt(POINT pos) const
 int WinClipboard::ActionAt(POINT pos, int row) const
 {
 	if (row < 0) return 0;
-	for (int k = 0; k < 4; ++k)
-		if (PtInRectF(actionRects_[k], pos)) return k + 1;
+	for (int k = 0; k < 5; ++k)
+		if (actionRects_[k].right > actionRects_[k].left && PtInRectF(actionRects_[k], pos))
+			return k + 1;
 	return 0;
 }
 
@@ -3310,6 +3332,28 @@ bool WinClipboard::PinItem(const Entry& entry)
 		return true;
 	}
 	return false;
+}
+
+bool WinClipboard::PinQrForItem(const Entry& entry)
+{
+	if (entry.kind != L"text") return false;
+	const std::wstring& text = entry.body();
+	if (text.empty()) return false;
+	int w = 0, h = 0;
+	std::vector<BYTE> px;
+	const int targetPx = (std::max)(240, static_cast<int>(std::lround(320.f * (dpi > 0.f ? dpi : 1.f))));
+	if (!Util::encodeQrCode(text, targetPx, w, h, px)) return false;
+
+	POINT cur{};
+	GetCursorPos(&cur);
+	RECT work{};
+	MONITORINFO mi{ sizeof(MONITORINFO) };
+	if (GetMonitorInfoW(MonitorFromPoint(cur, MONITOR_DEFAULTTONEAREST), &mi)) work = mi.rcWork;
+	else SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+	const int areaW = (int)work.right - (int)work.left;
+	const int areaH = (int)work.bottom - (int)work.top;
+	return WinPin::initFromData(work.left + (std::max)(0, (areaW - w) / 2),
+		work.top + (std::max)(0, (areaH - h) / 2), w, h, px, L"") != nullptr;
 }
 
 bool WinClipboard::CopyShown(int shownIndex)
@@ -5256,10 +5300,12 @@ bool WinClipboard::currentTip(std::wstring& text, D2D1_RECT_F& anchor) const
 		text = Lang::get(L"clip.categorySettings");
 		anchor = settingsButtonRect_;
 	}
-	else if (hover_ >= 0 && hoverAction_ >= 1 && hoverAction_ <= 4)
+	else if (hover_ >= 0 && hoverAction_ >= 1 && hoverAction_ <= 5)
 	{
-		// 卡片右上角的复制 / 收藏 / 贴图 / 删除
-		static const wchar_t* kActionKeys[4] = { L"setting.copy", L"setting.favorite", L"clip.pinToScreen", L"setting.delete" };
+		// 卡片右上角的复制 / 收藏 / 贴图 / 删除 / 生成二维码
+		static const wchar_t* kActionKeys[5] = {
+			L"setting.copy", L"setting.favorite", L"clip.pinToScreen", L"setting.delete", L"clip.generateQr"
+		};
 		text = Lang::get(kActionKeys[hoverAction_ - 1]);
 		anchor = actionRects_[hoverAction_ - 1];
 	}
@@ -5647,6 +5693,11 @@ bool WinClipboard::HandleCapturedKey(UINT vk, bool down, bool repeat)
 		}
 	}
 
+	// 锁键 / 媒体键 / 浏览键：不应把剪切板面板关掉，直接放行给系统
+	if (vk == VK_CAPITAL || vk == VK_NUMLOCK || vk == VK_SCROLL || vk == VK_APPS || vk == VK_SLEEP
+		|| (vk >= VK_BROWSER_BACK && vk <= VK_LAUNCH_APP2))
+		return false;
+
 	// 不是可打印字符：收起面板，把按键让给系统（截图/录屏等热键要能正常触发）；
 	// 插入/删除这类编辑键则直接吃掉，避免把按键漏给后面的程序。
 	DoClose(true);
@@ -5732,10 +5783,12 @@ LRESULT CALLBACK WinClipboard::MouseHookProc(int code, WPARAM wParam, LPARAM lPa
 		}
 		else if (wParam == WM_LBUTTONDOWN || wParam == WM_RBUTTONDOWN || wParam == WM_MBUTTONDOWN)
 		{
-			// 标签编辑窗是「面板的一部分」：点它不能把面板收掉
+			// 标签编辑窗及面板自身区域（含刚弹出的提示气泡覆盖处）都不算「面板外」
 			const HWND target = WindowFromPoint(ms->pt);
 			const HWND editor = self->TagEditorOpen() ? self->tagEditor_->window() : nullptr;
-			if (target != self->hwnd && target != editor)
+			RECT rcPanel{};
+			const bool inPanel = GetWindowRect(self->hwnd, &rcPanel) && PtInRect(&rcPanel, ms->pt);
+			if (!inPanel && target != self->hwnd && target != editor)
 			{
 				// 面板外：未固定 → 临时层和面板一起收；固定 → 只收临时层，面板留着。
 				if (self->pinned_)
@@ -6712,6 +6765,7 @@ void WinClipboard::PaintPanel()
 	actionRects_[1] = D2D1_RECT_F{};
 	actionRects_[2] = D2D1_RECT_F{};
 	actionRects_[3] = D2D1_RECT_F{};
+	actionRects_[4] = D2D1_RECT_F{};
 	scrollTrackRect_ = D2D1_RECT_F{};
 	scrollThumbRect_ = D2D1_RECT_F{};
 
@@ -6793,10 +6847,12 @@ void WinClipboard::PaintPanel()
 		}
 
 		// 顶部：日期 + 截图元信息（尺寸在同一行、日期后面）+ 右上角悬停操作
+		const bool canQr = (item.kind == L"text" && !item.body().empty());
 		const float headerTop = itemTop + kCardHeaderTop * s;
 		const std::wstring timeText = FormatWhen(item.item.createdAt);
+		const float actionReserve = (hovered && canQr) ? 140.f : 110.f;
 		D2D1_RECT_F timeRect = D2D1::RectF(card.left + kCardPadX * s, headerTop - 2.f * s,
-			card.right - kCardPadX * s - 110.f * s, headerTop + 16.f * s);
+			card.right - kCardPadX * s - actionReserve * s, headerTop + 16.f * s);
 		// 剪贴板条目：时间左边显示来源应用图标（真实 exe 图标；没有来源就不画、不留空位）
 		if (item.clipboard)
 		{
@@ -6835,32 +6891,41 @@ void WinClipboard::PaintPanel()
 			const float right = card.right - kCardPadX * s;
 			const float top = headerTop + (kCardHeaderH - kActionSize) * 0.5f * s;
 			const float size = kActionSize * s;
-			const float groupW = 4.f * size + 3.f * kActionGap * s;
+			// 视觉顺序：复制 / 收藏 / 上屏 / [生成二维码(仅文本)] / 删除
+			// 逻辑槽位号保持 0..3 与原先一致，4 为生成二维码（action == 5）
+			const int slotsText[5] = { 0, 1, 2, 4, 3 };
+			const int slotsOther[4] = { 0, 1, 2, 3 };
+			const int* slots = canQr ? slotsText : slotsOther;
+			const int count = canQr ? 5 : 4;
+			const float groupW = static_cast<float>(count) * size
+				+ static_cast<float>(count - 1) * kActionGap * s;
 			const float start = right - groupW;
 			const bool favorite = Setting::get()->isFavoriteItem(item.item);
 			ComPtr<ID2D1SolidColorBrush> favoriteBrush;
 			if (favorite) favoriteBrush = makeBrush(0xF5A623FFu);
-			for (int i = 0; i < 4; ++i)
+			for (int posIdx = 0; posIdx < count; ++posIdx)
 			{
-				const float left = start + i * (size + kActionGap * s);
-				actionRects_[i] = D2D1::RectF(left, top, left + size, top + size);
-				const bool activeAction = (hoverAction_ == i + 1);
+				const int slot = slots[posIdx];
+				const float left = start + posIdx * (size + kActionGap * s);
+				actionRects_[slot] = D2D1::RectF(left, top, left + size, top + size);
+				const bool activeAction = (hoverAction_ == slot + 1);
 				if (activeAction && chipHoverBrush)
 					ctx->FillRoundedRectangle(
-						D2D1::RoundedRect(actionRects_[i], 6.f * s, 6.f * s), chipHoverBrush.Get());
+						D2D1::RoundedRect(actionRects_[slot], 6.f * s, 6.f * s), chipHoverBrush.Get());
 				else if (tagBgBrush)
 					ctx->FillRoundedRectangle(
-						D2D1::RoundedRect(actionRects_[i], 6.f * s, 6.f * s), tagBgBrush.Get());
-				// 顺序：复制 / 收藏 / 置顶 / 删除
-				const wchar_t* glyph = i == 0 ? Icon::Copy
-					: (i == 1 ? Icon::Favorite : (i == 2 ? Icon::Pin : Icon::Remove));
+						D2D1::RoundedRect(actionRects_[slot], 6.f * s, 6.f * s), tagBgBrush.Get());
+				const wchar_t* glyph = slot == 0 ? Icon::Copy
+					: (slot == 1 ? Icon::Favorite
+						: (slot == 2 ? Icon::Pin
+							: (slot == 4 ? Icon::Qrcode : Icon::Remove)));
 				// 已收藏的星标悬停时保持实心金色，不要被 active 态换成前景色。
-				ID2D1Brush* ink = (i == 1 && favoriteBrush)
+				ID2D1Brush* ink = (slot == 1 && favoriteBrush)
 					? favoriteBrush.Get()
 					: (activeAction
-						? (i == 3 ? dangerBrush.Get() : fgBrush.Get())
+						? (slot == 3 ? dangerBrush.Get() : fgBrush.Get())
 						: mutedBrush.Get());
-				DrawIconGlyph(ctx, glyph, actionRects_[i], ink, 12.f * s);
+				DrawIconGlyph(ctx, glyph, actionRects_[slot], ink, 12.f * s);
 			}
 		}
 
