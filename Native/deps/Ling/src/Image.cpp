@@ -1,4 +1,4 @@
-﻿#include "pch.h"
+#include "pch.h"
 #include <wincodec.h>
 #include "../include/Image.h"
 #include "../include/WinBase.h"
@@ -18,7 +18,13 @@ namespace Ling {
 
 	void Image::loadImg(const std::wstring& imgPath)
 	{
+		loadImg(imgPath, 0.f, 0.f);
+	}
+
+	void Image::loadImg(const std::wstring& imgPath, float maxW, float maxH)
+	{
 		auto d2d = D2D::get();
+		if (!d2d || !d2d->deviceContext) return;
 		ComPtr<IWICImagingFactory> wicFactory;
 		auto hr = CoCreateInstance(CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wicFactory));
 		if (FAILED(hr)) {
@@ -35,20 +41,40 @@ namespace Ling {
 		if (FAILED(hr)) {
 			return;
 		}
+		ComPtr<IWICBitmapSource> source = frame;
+		if (maxW > 0.f && maxH > 0.f) {
+			UINT origW = 0, origH = 0;
+			if (SUCCEEDED(frame->GetSize(&origW, &origH)) && origW > 0 && origH > 0) {
+				float scale = 1.f;
+				if ((float)origW > maxW) scale = std::min(scale, maxW / (float)origW);
+				if ((float)origH > maxH) scale = std::min(scale, maxH / (float)origH);
+				if (scale < 1.f) {
+					UINT dstW = std::max(1u, static_cast<UINT>(std::lround(origW * scale)));
+					UINT dstH = std::max(1u, static_cast<UINT>(std::lround(origH * scale)));
+					ComPtr<IWICBitmapScaler> scaler;
+					if (SUCCEEDED(wicFactory->CreateBitmapScaler(&scaler)) &&
+						SUCCEEDED(scaler->Initialize(frame.Get(), dstW, dstH, WICBitmapInterpolationModeFant))) {
+						source = scaler;
+					}
+				}
+			}
+		}
 		ComPtr<IWICFormatConverter> converter = nullptr;
 		hr = wicFactory->CreateFormatConverter(&converter);
 		if (FAILED(hr)) {
 			return;
 		}
-		hr = converter->Initialize(frame.Get(),GUID_WICPixelFormat32bppPBGRA,WICBitmapDitherTypeNone,NULL,0.f,WICBitmapPaletteTypeMedianCut);
+		hr = converter->Initialize(source.Get(),GUID_WICPixelFormat32bppPBGRA,WICBitmapDitherTypeNone,NULL,0.f,WICBitmapPaletteTypeMedianCut);
 		if (FAILED(hr)) {
 			return;
 		}
+		bitmap.Reset();
 		hr = d2d->deviceContext->CreateBitmapFromWicBitmap(converter.Get(),nullptr, bitmap.GetAddressOf());
 		if (FAILED(hr)) {
 			return;
 		}
 		YGNodeMarkDirty(node);
+		win->refresh();
 	}
 
 

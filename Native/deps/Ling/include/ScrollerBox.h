@@ -35,6 +35,7 @@ namespace Ling {
 		void setScrollBarVisible(bool visible);
 		void setScrollBarWidth(float width);
 		void setScrollStep(float step);
+		void setWheelEnabled(bool enabled);
 		// pos 是否落在可视内容区内（排除右侧滚动条竖带）。
 		bool isPosInContent(POINT pos) const;
 	public:
@@ -58,6 +59,7 @@ namespace Ling {
 		float scrollBarW{ 8.f };
 		float scrollStep{ 0.f };
 		bool scrollBarVisible{ true };
+		bool wheelEnabled{ true };
 		bool scrollerDragging{ false };
 	};
 }

@@ -106,6 +106,13 @@ namespace Ling {
 			//   2) 调用 onDpiChanged() 让子类重建依赖 dpi 的资源；
 			//   3) 递归所有子节点。
 			void applyDpiChange();
+			void markLayoutDirty();
+			virtual void setChild(Node* child);
+			/// <summary>
+			/// 事件回调 lock() 非空即代表 this 还活。
+			/// </summary>
+			/// <returns></returns>
+			std::weak_ptr<bool> getWeakThis();
 		public:
 			WinBase* win;
 			winrt::Windows::UI::Composition::SpriteVisual visual{ nullptr };
@@ -117,14 +124,8 @@ namespace Ling {
 		protected:
 			virtual void layout();
 			virtual void onDpiChanged() {}
-			virtual void setChild(Node* child);
 			// 根据当前 w/h/dpi 同步圆角 clip 与边框几何；layout() 末尾调用。
 			void syncChrome();
-			/// <summary>
-			/// 事件回调 lock() 非空即代表 this 还活。
-			/// </summary>
-			/// <returns></returns>
-			std::weak_ptr<bool> getWeakThis();
 		protected:
 			Color bgColor{0};
 		private:

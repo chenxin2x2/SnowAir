@@ -282,6 +282,14 @@ namespace Ling {
 			self->onMouseUp(POINT{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) }, false);
 			return 0;
 		}
+		else if (msg == WM_MBUTTONDOWN) {
+			self->onMouseMiddleDown(POINT{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) });
+			return 0;
+		}
+		else if (msg == WM_MBUTTONUP) {
+			self->onMouseMiddleUp(POINT{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) });
+			return 0;
+		}
 		else if (msg == WM_MOUSEMOVE) {
 			self->mouseMove({ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) });
 		}
@@ -352,8 +360,31 @@ namespace Ling {
 		}
 	}
 
+	void WinBase::setInputBlocker(Node* node, const RECT& rect)
+	{
+		inputBlocker = node;
+		inputBlockerRect = rect;
+	}
+
+	void WinBase::clearInputBlocker(Node* node)
+	{
+		if (!node || inputBlocker == node) {
+			inputBlocker = nullptr;
+			inputBlockerRect = RECT{ 0, 0, 0, 0 };
+		}
+	}
+
 	bool WinBase::isBlockedByOverlay(const Node* target, POINT pos) const
 	{
+		if (inputBlocker && inputBlocker->visual && inputBlocker->visual.IsVisible()) {
+			bool insideBlockerTree = false;
+			for (const Node* p = target; p; p = p->parent) {
+				if (p == inputBlocker) { insideBlockerTree = true; break; }
+			}
+			if (!insideBlockerTree && PtInRect(&inputBlockerRect, pos)) {
+				return true;
+			}
+		}
 		if (!overlayBlocker || !overlayBlocker->visual || !overlayBlocker->visual.IsVisible()) {
 			return false;
 		}
@@ -406,6 +437,7 @@ namespace Ling {
 		dpi = newDPI / 96.f;
 		body->applyDpiChange();
 		onDpiChanged();
+		if (keepGeometryOnDpiChange()) return;
 		RECT* prcNewWindow = reinterpret_cast<RECT*>(lParam);
 		const int newW = prcNewWindow->right - prcNewWindow->left;
 		const int newH = prcNewWindow->bottom - prcNewWindow->top;

@@ -44,25 +44,36 @@ namespace Ling {
         void setVerticalCenter(bool val);
         void setSingleLine(bool val);
         void setReadOnly(bool val);
+        bool isReadOnly() const { return readOnly; }
         void setScrollBarVisible(bool val);
         void setMouseSelectionEnabled(bool val);
+        void setMouseSelectOverTextOnly(bool val);
+        void setKeepFocusOnWindowBlur(bool val);
+        void setTextEllipsis(bool val);
         void setTextHoverCursor(bool val);
         void setTextAlignCenter(bool val);
         void setTextAlignRight(bool val);
+        void setLineSpacing(float spacingLogical);
         // 文字颜色。未单独设置光标色时，光标也用这个颜色。
         void setColor(Color color);
         void setCaretColor(Color color);
         void setSelectionBgColor(Color color);
         void setSelectionTextColor(Color color);
         void setSelectionRange(int start, int end);
+        void setSelectionBox(float topLogical, float heightLogical);
         void setTextRangeColor(int start, int end, Color color);
         // 占位符：仅在文本为空时显示，不参与编辑。
         void setPlaceholder(const std::wstring& val);
         void setPlaceholderColor(Color color);
 
         bool canScroll() const;
+        bool hasTextSelection() const { return hasSelection(); }
         int hitTextIndex(POINT pos) const;
         bool isPosOverText(POINT pos) const;
+        bool isPosInScrollBar(POINT pos) const;
+        void holdFocusForHostPress();
+        void fitHeightToText(float maxH, float minH);
+        void setHeightAndReflow(float hLogical);
 
         void selectAll();
         bool isFocused() const;
@@ -75,6 +86,8 @@ namespace Ling {
         // 焦点态变化后触发。宿主可以据此接管"编辑开始 / 结束"这件事，
         // 不必自己去判断点击落在哪、按的是不是 ESC。
         winrt::event<winrt::delegate<TextBox*, bool>> onFocusChanged;
+        winrt::event<winrt::delegate<TextBox*>> onEnter;
+        winrt::event<winrt::delegate<TextBox*>> onLeave;
     protected:
         void layout() override;
         void onDpiChanged() override;
@@ -125,8 +138,6 @@ namespace Ling {
         void scrollCaretIntoView();
         // 内容高度超出可视高度 —— 需要显示滚动条。
         bool needScrollBar() const;
-        // 鼠标（窗口坐标）是否落在滚动条那一竖条上。
-        bool isPosInScrollBar(POINT pos) const;
         // 鼠标（窗口坐标）是否落在滑块上（而不是滑轨的空白处）。
         bool isPosInThumb(POINT pos) const;
         // 滑块的高度与顶端位置（canvas 坐标，也就是相对控件原点）。
@@ -166,7 +177,15 @@ namespace Ling {
         bool readOnly{ false };
         bool scrollBarVisible{ true };
         bool mouseSelectionEnabled{ true };
+        bool mouseSelectOverTextOnly{ false };
+        bool keepFocusOnWindowBlur{ false };
+        bool textEllipsis{ false };
         bool textHoverCursor{ true };
+        bool holdFocusOnce{ false };
+        float lineSpacingLogical{ 0.f };
+        bool hasSelectionBox{ false };
+        float selBoxTopLogical{ 0.f };
+        float selBoxHLogical{ 0.f };
         DWRITE_TEXT_ALIGNMENT textAlignment{ DWRITE_TEXT_ALIGNMENT_LEADING };
         Color color{ 0x333333FF };
         Color caretColor{ 0x333333FF };

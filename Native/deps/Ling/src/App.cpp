@@ -1,4 +1,4 @@
-﻿#include "pch.h"
+#include "pch.h"
 #include <Windows.h>
 #include <winuser.h>
 #include "../include/Util.h"
@@ -104,13 +104,44 @@ namespace Ling {
         if (!tip.empty()) {
             wcscpy_s(tray->szTip, tip.data());
         }        
-        Shell_NotifyIcon(NIM_ADD, tray.get());
+        trayAdded = (Shell_NotifyIcon(NIM_ADD, tray.get()) != FALSE);
+    }
+
+    void App::setTrayVisible(bool visible)
+    {
+        if (!tray) return;
+        if (visible) {
+            if (!trayAdded) {
+                trayAdded = (Shell_NotifyIcon(NIM_ADD, tray.get()) != FALSE);
+            }
+        }
+        else {
+            if (trayAdded) {
+                Shell_NotifyIcon(NIM_DELETE, tray.get());
+                trayAdded = false;
+            }
+        }
+    }
+
+    void App::setTrayIcon(HICON icon)
+    {
+        if (!tray || !icon) return;
+        tray->hIcon = icon;
+        tray->uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+        if (trayAdded) {
+            if (!Shell_NotifyIcon(NIM_MODIFY, tray.get())) {
+                trayAdded = (Shell_NotifyIcon(NIM_ADD, tray.get()) != FALSE);
+            }
+        }
     }
 
     void App::disposeTray()
     {
         if (tray.get()) {
-            Shell_NotifyIcon(NIM_DELETE, tray.get());
+            if (trayAdded) {
+                Shell_NotifyIcon(NIM_DELETE, tray.get());
+                trayAdded = false;
+            }
             tray.reset();
         }
     }

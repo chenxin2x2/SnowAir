@@ -19,6 +19,7 @@ namespace Ling {
         ImageBox(WinBase* win);
         ~ImageBox();
         void loadImg(const std::wstring& path);
+        void loadImg(const std::wstring& path, float maxW, float maxH);
     private:
         Image* img{ nullptr };
     };

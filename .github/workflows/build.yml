@@ -120,6 +120,19 @@ jobs:
 
           ls Native/x64/Release/SnowAir.exe
 
+      - name: Run headless self-test (--selftest)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $p = Start-Process -FilePath "Native/x64/Release/SnowAir.exe" -ArgumentList "--selftest" -Wait -PassThru
+          $log = "Native/x64/Release/SnowAir-selftest.log"
+          if (Test-Path $log) {
+            Get-Content $log -Encoding UTF8
+          }
+          if ($p.ExitCode -ne 0) {
+            throw "SnowAir.exe --selftest exited with code $($p.ExitCode)"
+          }
+
       - name: Upload SnowAir.exe artifact
         uses: actions/upload-artifact@v4
         with:

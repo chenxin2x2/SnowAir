@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include <dispatcherqueue.h>
 #include <shellapi.h>
 #include <vector>
@@ -27,6 +27,8 @@ namespace Ling {
 			bool regHotKey(const std::wstring& keyStr, const UINT msgId);
 			void unRegHotKey(const UINT msgId);
 			void initTray(const UINT msgId,const std::wstring& tip);
+			void setTrayVisible(bool visible);
+			void setTrayIcon(HICON icon);
 			void disposeTray();
 			void initArgs();
 			UINT popupMenu(HMENU menu);
@@ -53,8 +55,9 @@ namespace Ling {
 			void initMsgWin();
 			static LRESULT CALLBACK winProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 			static void initDispatcherQueueCtrl();
-			HWND msgHwnd;
+			HWND msgHwnd{ nullptr };
 			std::unique_ptr<NOTIFYICONDATA> tray;
-			UINT trayMsgId;
+			UINT trayMsgId{ 0 };
+			bool trayAdded{ false };
 	};
 }

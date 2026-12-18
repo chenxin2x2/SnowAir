@@ -1,4 +1,4 @@
-﻿#include "pch.h"
+#include "pch.h"
 #include "../include/ImageBox.h"
 #include "../include/Image.h"
 #include "../include/WinBase.h"
@@ -18,4 +18,5 @@ namespace Ling {
     }
 
     void ImageBox::loadImg(const std::wstring& path) { img->loadImg(path); }
+    void ImageBox::loadImg(const std::wstring& path, float maxW, float maxH) { img->loadImg(path, maxW, maxH); }
 }

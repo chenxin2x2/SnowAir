@@ -15,6 +15,7 @@ namespace Ling {
 		~Image();
 		void paint();
 		void loadImg(const std::wstring& imgPath);
+		void loadImg(const std::wstring& imgPath, float maxW, float maxH);
 	public:
 		winrt::Windows::UI::Composition::CompositionDrawingSurface surface{ nullptr };
 	private:

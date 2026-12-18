@@ -48,6 +48,9 @@ namespace Ling {
         // 结束绘制并提交（swap chain 后端在这里 Present）；未开始过绘制时调用是安全的空操作。
         void finishPaint();
 
+        virtual void repaint() {}
+        void markPaintDirty();
+
     public:
         // 当前 D2D surface 尺寸（= yoga 布局后的 w/h，物理像素）。
         // 使用者可用于计算 DrawRectangle 之类的坐标。

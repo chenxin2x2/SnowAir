@@ -57,7 +57,7 @@ namespace Ling {
         cursorTok = win->onCursor    .add([this, weakThis](bool* handled)           { if (!weakThis.lock()) return; onCursorEvent(handled); });
         tickTok   = win->onTimer     .add([this, weakThis](UINT id)                 { if (!weakThis.lock()) return; onTick(id); });
         // 宿主窗口失焦时控件一并失焦，否则光标会在没焦点的窗口里继续闪。
-        blurTok   = win->onBlur      .add([this, weakThis]()                        { if (!weakThis.lock()) return; blur(); });
+        blurTok   = win->onBlur      .add([this, weakThis]()                        { if (!weakThis.lock() || keepFocusOnWindowBlur) return; blur(); });
     }
 
     TextBox::~TextBox()
@@ -181,6 +181,24 @@ namespace Ling {
         }
     }
 
+    void TextBox::setMouseSelectOverTextOnly(bool val)
+    {
+        mouseSelectOverTextOnly = val;
+    }
+
+    void TextBox::setKeepFocusOnWindowBlur(bool val)
+    {
+        keepFocusOnWindowBlur = val;
+    }
+
+    void TextBox::setTextEllipsis(bool val)
+    {
+        if (textEllipsis == val) return;
+        textEllipsis = val;
+        buildLayout();
+        win->refresh();
+    }
+
     void TextBox::setTextHoverCursor(bool val)
     {
         textHoverCursor = val;
@@ -201,6 +219,15 @@ namespace Ling {
         const auto next = val ? DWRITE_TEXT_ALIGNMENT_TRAILING : DWRITE_TEXT_ALIGNMENT_LEADING;
         if (textAlignment == next) return;
         textAlignment = next;
+        buildLayout();
+        resetCaretPos(caretIndex);
+        win->refresh();
+    }
+
+    void TextBox::setLineSpacing(float spacingLogical)
+    {
+        if (lineSpacingLogical == spacingLogical) return;
+        lineSpacingLogical = std::max(0.f, spacingLogical);
         buildLayout();
         resetCaretPos(caretIndex);
         win->refresh();
@@ -248,6 +275,14 @@ namespace Ling {
         win->refresh();
     }
 
+    void TextBox::setSelectionBox(float topLogical, float heightLogical)
+    {
+        hasSelectionBox = (heightLogical > 0.f);
+        selBoxTopLogical = topLogical;
+        selBoxHLogical = heightLogical;
+        win->refresh();
+    }
+
     void TextBox::setTextRangeColor(int start, int end, Color rangeColor)
     {
         if (end <= start) {
@@ -290,6 +325,27 @@ namespace Ling {
     bool TextBox::canScroll() const
     {
         return !singleLine && maxScrollY() > 0.f;
+    }
+
+    void TextBox::holdFocusForHostPress()
+    {
+        holdFocusOnce = true;
+    }
+
+    void TextBox::fitHeightToText(float maxH, float minH)
+    {
+        buildLayout();
+        const float d = (win && win->dpi > 0.f) ? win->dpi : 1.f;
+        auto [pl, pt, pr, pb] = getPadding();
+        const float needed = std::ceil(textH() / d) + pt + pb + 2.f;
+        const float target = std::clamp(needed, minH, std::max(minH, maxH));
+        setHeightAndReflow(target);
+    }
+
+    void TextBox::setHeightAndReflow(float hLogical)
+    {
+        setHeight(hLogical);
+        if (win) win->refresh();
     }
 
     void TextBox::selectAll()
@@ -348,6 +404,17 @@ namespace Ling {
             textLayout->SetFontStyle(isItalic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL, { 0, INT_MAX });
             textLayout->SetTextAlignment(textAlignment);
             if (singleLine) textLayout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            if (lineSpacingLogical > 0.f) {
+                const float lsPx = lineSpacingLogical * win->dpi;
+                textLayout->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, lsPx, lsPx * 0.8f);
+            }
+            if (textEllipsis) {
+                DWRITE_TRIMMING trim{ DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
+                ComPtr<IDWriteInlineObject> sign;
+                if (SUCCEEDED(d2d->dwriteFactory->CreateEllipsisTrimmingSign(format, sign.GetAddressOf()))) {
+                    textLayout->SetTrimming(&trim, sign.Get());
+                }
+            }
         }
 
         if (!placeholder.empty()) {
@@ -360,6 +427,13 @@ namespace Ling {
                 placeholderLayout->SetFontStyle(isItalic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL, { 0, INT_MAX });
                 placeholderLayout->SetTextAlignment(textAlignment);
                 if (singleLine) placeholderLayout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                if (textEllipsis) {
+                    DWRITE_TRIMMING trim{ DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
+                    ComPtr<IDWriteInlineObject> sign;
+                    if (SUCCEEDED(d2d->dwriteFactory->CreateEllipsisTrimmingSign(format, sign.GetAddressOf()))) {
+                        placeholderLayout->SetTrimming(&trim, sign.Get());
+                    }
+                }
             }
         }
         else {
@@ -775,8 +849,11 @@ namespace Ling {
         std::vector<DWRITE_HIT_TEST_METRICS> metrics(count);
         if (FAILED(textLayout->HitTestTextRange(start, end - start, 0.f, 0.f,
             metrics.data(), count, &count))) return;
+        const float d = win->dpi;
         for (const auto& m : metrics) {
-            ctx->FillRectangle(D2D1::RectF(m.left, m.top, m.left + m.width, m.top + m.height), brush);
+            const float top = hasSelectionBox ? (selBoxTopLogical * d) : m.top;
+            const float bottom = hasSelectionBox ? ((selBoxTopLogical + selBoxHLogical) * d) : (m.top + m.height);
+            ctx->FillRectangle(D2D1::RectF(m.left, top, m.left + m.width, bottom), brush);
         }
     }
 
@@ -787,10 +864,15 @@ namespace Ling {
         if (isRight) return;
         if (!visual.IsVisible()) return;
         if (!isPosIn(pos)) {
+            if (holdFocusOnce) {
+                holdFocusOnce = false;
+                return;
+            }
             // 点在控件外：失焦。同窗口内多个 TextBox 的焦点交接就靠这里。
             blur();
             return;
         }
+        holdFocusOnce = false;
         if (isPosInScrollBar(pos)) {
             // 点滚动条不动光标、也不改焦点态 —— 它不是文本区。
             SetCapture(win->hwnd);
@@ -808,6 +890,10 @@ namespace Ling {
             return;
         }
         if (!mouseSelectionEnabled) return;
+        if (mouseSelectOverTextOnly && !isPosOverText(pos)) {
+            blur();
+            return;
+        }
         focus();
         // 捕获鼠标：拖选过程中光标移出控件甚至移出窗口，仍能收到 WM_MOUSEMOVE。
         SetCapture(win->hwnd);
@@ -830,9 +916,20 @@ namespace Ling {
             moveCaret(hitTextIndex(pos), true);
             return;
         }
-        if (!visual.IsVisible()) return;
+        if (!visual.IsVisible()) {
+            if (isHover) {
+                isHover = false;
+                onLeave(this);
+            }
+            return;
+        }
         // mouseLeave 会广播 {INT_MAX, INT_MAX}，isPosIn 自然返回 false，hover 正确复位。
-        isHover = isPosIn(pos);
+        const bool nextHover = isPosIn(pos);
+        if (nextHover != isHover) {
+            isHover = nextHover;
+            if (isHover) onEnter(this);
+            else onLeave(this);
+        }
         const bool onBar = isHover && isPosInScrollBar(pos);
         if (onBar != isHoverScrollBar) {
             isHoverScrollBar = onBar;

@@ -1,4 +1,4 @@
-﻿#include "pch.h"
+#include "pch.h"
 #include "../include/Canvas.h"
 #include "../include/WinBase.h"
 #include "../include/D2D.h"
@@ -114,5 +114,10 @@ namespace Ling {
         auto s = surface.as<ABI::Windows::UI::Composition::ICompositionDrawingSurfaceInterop>();
         s->EndDraw();
         ctx.Reset();
+    }
+
+    void Canvas::markPaintDirty()
+    {
+        if (win) win->refresh();
     }
 }

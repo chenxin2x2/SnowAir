@@ -456,4 +456,12 @@ namespace Ling {
 	{
 		return std::weak_ptr<bool>(alive);
 	}
+
+	void Node::markLayoutDirty()
+	{
+		if (node && YGNodeHasMeasureFunc(node)) {
+			YGNodeMarkDirty(node);
+		}
+		if (win) win->refresh();
+	}
 }

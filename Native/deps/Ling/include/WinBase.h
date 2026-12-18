@@ -45,6 +45,8 @@ namespace Ling {
 		std::wstring openFileDialog(std::span<const COMDLG_FILTERSPEC> filter);
 		void setOverlayBlocker(Node* node);
 		void clearOverlayBlocker(Node* node);
+		void setInputBlocker(Node* node, const RECT& rect);
+		void clearInputBlocker(Node* node);
 		bool isBlockedByOverlay(const Node* target, POINT pos) const;
 	public:
 		int x{ 0 }, y{ 0 };
@@ -58,6 +60,8 @@ namespace Ling {
 		winrt::event<winrt::delegate<POINT>> onMouseMove;
 		winrt::event<winrt::delegate<POINT, bool>> onMouseDown; 
 		winrt::event<winrt::delegate<POINT, bool>> onMouseUp;
+		winrt::event<winrt::delegate<POINT>> onMouseMiddleDown;
+		winrt::event<winrt::delegate<POINT>> onMouseMiddleUp;
 		winrt::event<winrt::delegate<POINT, float>> onMouseWheel; 
 		winrt::event<winrt::delegate<bool*>> onCursor; 
 		winrt::event<winrt::delegate<UINT>> onKeyDown;
@@ -89,6 +93,7 @@ namespace Ling {
 		LRESULT borderHitTest(const POINT pt);
 		virtual void onMinMaxInfo(MINMAXINFO* mmi);
 		virtual BOOL setCursor();
+		virtual bool keepGeometryOnDpiChange() const { return false; }
 	private:
 		std::wstring& getWinClsName(HINSTANCE hIns);
 		static LRESULT CALLBACK winProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -103,5 +108,7 @@ namespace Ling {
 		winrt::Windows::UI::Composition::Desktop::DesktopWindowTarget winTarget{ nullptr };
 		bool isDirty{ false };
 		Node* overlayBlocker{ nullptr };
+		Node* inputBlocker{ nullptr };
+		RECT inputBlockerRect{ 0, 0, 0, 0 };
 	};
 }

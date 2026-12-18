@@ -52,7 +52,7 @@ namespace Ling {
 
 	void ScrollerBox::onWheel(POINT pos, float space)
 	{
-		if (!isVisible()) return;
+		if (!wheelEnabled || !isVisible()) return;
 		if (getMaxScrollY() <= 0.f) return;
 		if (!isPosIn(pos)) return;
 		if (scrollStep > 0.f) {
@@ -192,6 +192,11 @@ namespace Ling {
 	void ScrollerBox::setScrollStep(float step)
 	{
 		scrollStep = std::max(0.f, step);
+	}
+
+	void ScrollerBox::setWheelEnabled(bool enabled)
+	{
+		wheelEnabled = enabled;
 	}
 
 	bool ScrollerBox::isPosInContent(POINT pos) const
