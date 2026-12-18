@@ -48,6 +48,9 @@ jobs:
           git clone --depth 1 --branch v1.5.0 https://github.com/webmproject/libwebp.git Native/deps/libwebp
           cmake -S Native/deps/libwebp -B Native/deps/libwebp/build `
             -A x64 `
+            -DCMAKE_POLICY_DEFAULT_CMP0091=NEW `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+            -DCMAKE_C_FLAGS_RELEASE="/MT /O2 /Ob2 /DNDEBUG" `
             -DBUILD_SHARED_LIBS=OFF `
             -DWEBP_USE_THREAD=OFF `
             -DWEBP_BUILD_ANIM_UTILS=OFF `
@@ -59,8 +62,7 @@ jobs:
             -DWEBP_BUILD_WEBPINFO=OFF `
             -DWEBP_BUILD_LIBWEBPMUX=OFF `
             -DWEBP_BUILD_WEBPMUX=OFF `
-            -DWEBP_BUILD_EXTRAS=OFF `
-            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+            -DWEBP_BUILD_EXTRAS=OFF
           cmake --build Native/deps/libwebp/build --config Release --target webp -j
 
           $webpLib = Get-ChildItem -Path Native/deps/libwebp/build -Recurse -Filter "*webp.lib" | Where-Object { $_.Name -match "^(lib)?webp\.lib$" } | Select-Object -First 1
@@ -80,12 +82,13 @@ jobs:
           git clone --depth 1 --branch v3.1.1 https://github.com/zxing-cpp/zxing-cpp.git Native/deps/zxing-cpp-311
           cmake -S Native/deps/zxing-cpp-311 -B Native/deps/zxing-cpp-311/build `
             -A x64 `
+            -DCMAKE_POLICY_DEFAULT_CMP0091=NEW `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
             -DBUILD_SHARED_LIBS=OFF `
             -DZXING_WRITERS=OFF `
             -DZXING_EXAMPLES=OFF `
             -DZXING_C_API=OFF `
-            -DZXING_EXPERIMENTAL_API=OFF `
-            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+            -DZXING_EXPERIMENTAL_API=OFF
           cmake --build Native/deps/zxing-cpp-311/build --config Release --target ZXing -j
           Get-ChildItem -Path Native/deps/zxing-cpp-311/build/core/Release
 
