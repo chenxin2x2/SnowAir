@@ -1,0 +1,128 @@
+name: Build SnowAir (Windows x64)
+
+on:
+  push:
+    branches: [ "feat/upstream-ling-build", "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC x64 developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Detect available PlatformToolset
+        id: toolset
+        shell: pwsh
+        run: |
+          $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $v145 = Join-Path $vsPath "MSBuild\Microsoft\VC\v180\Platforms\x64\PlatformToolsets\v145\Toolset.props"
+          $v143 = Join-Path $vsPath "MSBuild\Microsoft\VC\v170\Platforms\x64\PlatformToolsets\v143\Toolset.props"
+          if (Test-Path $v145) {
+            $ts = "v145"
+          } elseif (Test-Path $v143) {
+            $ts = "v143"
+          } else {
+            $ts = "v143"
+          }
+          Write-Host "VS Path: $vsPath"
+          Write-Host "Selected PlatformToolset: $ts"
+          "value=$ts" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Fetch and build libwebp (static /MT)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path "Native/deps" | Out-Null
+          New-Item -ItemType Directory -Force -Path "Native/x64/Release" | Out-Null
+
+          git clone --depth 1 --branch v1.5.0 https://github.com/webmproject/libwebp.git Native/deps/libwebp
+          cmake -S Native/deps/libwebp -B Native/deps/libwebp/build `
+            -A x64 `
+            -DBUILD_SHARED_LIBS=OFF `
+            -DWEBP_USE_THREAD=OFF `
+            -DWEBP_BUILD_ANIM_UTILS=OFF `
+            -DWEBP_BUILD_CWEBP=OFF `
+            -DWEBP_BUILD_DWEBP=OFF `
+            -DWEBP_BUILD_GIF2WEBP=OFF `
+            -DWEBP_BUILD_IMG2WEBP=OFF `
+            -DWEBP_BUILD_VWEBP=OFF `
+            -DWEBP_BUILD_WEBPINFO=OFF `
+            -DWEBP_BUILD_LIBWEBPMUX=OFF `
+            -DWEBP_BUILD_WEBPMUX=OFF `
+            -DWEBP_BUILD_EXTRAS=OFF `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          cmake --build Native/deps/libwebp/build --config Release --target webp -j
+
+          $webpLib = Get-ChildItem -Path Native/deps/libwebp/build -Recurse -Filter "*webp.lib" | Where-Object { $_.Name -match "^(lib)?webp\.lib$" } | Select-Object -First 1
+          $sharpLib = Get-ChildItem -Path Native/deps/libwebp/build -Recurse -Filter "*sharpyuv.lib" | Select-Object -First 1
+          if (-not $webpLib) { throw "webp.lib not found" }
+          if ($sharpLib) {
+            Write-Host "Combining $($webpLib.FullName) + $($sharpLib.FullName) -> Native/x64/Release/libwebp.lib"
+            lib /NOLOGO /OUT:Native/x64/Release/libwebp.lib $webpLib.FullName $sharpLib.FullName
+          } else {
+            Copy-Item $webpLib.FullName Native/x64/Release/libwebp.lib -Force
+          }
+
+      - name: Fetch and build zxing-cpp v3.1.1 (static /MT)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          git clone --depth 1 --branch v3.1.1 https://github.com/zxing-cpp/zxing-cpp.git Native/deps/zxing-cpp-311
+          cmake -S Native/deps/zxing-cpp-311 -B Native/deps/zxing-cpp-311/build `
+            -A x64 `
+            -DBUILD_SHARED_LIBS=OFF `
+            -DZXING_WRITERS=OFF `
+            -DZXING_EXAMPLES=OFF `
+            -DZXING_C_API=OFF `
+            -DZXING_EXPERIMENTAL_API=OFF `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          cmake --build Native/deps/zxing-cpp-311/build --config Release --target ZXing -j
+          Get-ChildItem -Path Native/deps/zxing-cpp-311/build/core/Release
+
+      - name: Build Yoga, Ling, and SnowAir (Release|x64)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ts = "${{ steps.toolset.outputs.value }}"
+          $solDir = (Resolve-Path "Native").Path + "\"
+
+          Write-Host "=== Building Yoga ==="
+          msbuild Native/deps/Ling/yoga/yoga.vcxproj `
+            /m /p:Configuration=Release /p:Platform=x64 `
+            /p:PlatformToolset=$ts `
+            /p:SolutionDir="$solDir" `
+            /p:OutDir="${solDir}x64\Release\" `
+            /p:TargetName=Yoga
+
+          Write-Host "=== Building Ling ==="
+          msbuild Native/deps/Ling/Ling.vcxproj `
+            /m /p:Configuration=Release /p:Platform=x64 `
+            /p:PlatformToolset=$ts `
+            /p:SolutionDir="$solDir" `
+            /p:OutDir="${solDir}x64\Release\"
+
+          Write-Host "=== Building SnowAir ==="
+          msbuild Native/Src/SnowAir.vcxproj `
+            /m /p:Configuration=Release /p:Platform=x64 `
+            /p:PlatformToolset=$ts `
+            /p:SolutionDir="$solDir" `
+            /p:BuildProjectReferences=false
+
+          ls Native/x64/Release/SnowAir.exe
+
+      - name: Upload SnowAir.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SnowAir-x64-Release
+          path: Native/x64/Release/SnowAir.exe
+          if-no-files-found: error

@@ -1,5 +1,6 @@
-# Native C++ deps (clone separately, see Native/README.md)
-Native/deps/
+# Native C++ deps (Ling is tracked; libwebp/zxing-cpp are fetched by CI/build script)
+Native/deps/*
+!Native/deps/Ling/
 Native/x64/
 Native/x86/
 Native/Release/
