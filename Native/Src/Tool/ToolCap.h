@@ -176,7 +176,7 @@ private:
 		L"show-cursor",
 		L"rect",L"arrow",L"pen",L"text",L"number",L"mosaic",L"eraser",L"|",
 		L"undo",L"|",
-		L"extra",L"pin",L"ocr",L"translate",L"long",
+		L"extra",L"pin",L"ocr",L"qrcode",L"translate",L"long",
 		L"save",L"close",L"clipboard"
 	};
 	std::vector<std::wstring> btnCodes = {
@@ -184,7 +184,7 @@ private:
 		Icon::Cursor,
 		Icon::Rect,Icon::Arrow,Icon::Pen,Icon::Text,Icon::Number,Icon::Mosaic,Icon::Eraser,L"|",
 		Icon::Undo,L"|",
-		Icon::Video,Icon::Pin,Icon::Ocr,Icon::Translate,Icon::LongShot,
+		Icon::Video,Icon::Pin,Icon::Ocr,Icon::Qrcode,Icon::Translate,Icon::LongShot,
 		Icon::Save,Icon::Cancel,Icon::Done
 	};
 	std::vector<std::wstring> btnTips = {
@@ -192,7 +192,7 @@ private:
 		L"tool.showCursor",
 		L"tool.rect",L"tool.arrow",L"tool.pen",L"tool.text",L"tool.number",L"tool.mosaic",L"tool.eraser",L"",
 		L"tool.undo",L"",
-		L"cap.video",L"tool.pin",L"cap.ocr",L"tool.translate",L"cap.long",
+		L"cap.video",L"tool.pin",L"cap.ocr",L"cap.qrcode",L"tool.translate",L"cap.long",
 		L"tool.save",L"tool.close",L"tool.clipboard"
 	};
 	std::vector<Ling::Button*> btns;

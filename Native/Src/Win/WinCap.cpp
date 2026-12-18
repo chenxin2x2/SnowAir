@@ -3176,6 +3176,11 @@ bool WinCap::runCommand(const std::wstring& id)
 		if (act == L"extra") { startVideo(); return true; }
 		if (act == L"pin") { startPin(); return true; }
 		if (act == L"ocr") { startOcr(); return true; }
+		if (act == L"qrcode") {
+			if (qrCardOpen()) { closeQrcodeCard(); refresh(); }
+			else startQrcode();
+			return true;
+		}
 		if (act == L"translate") { startTranslate(); return true; }
 		if (act == L"long") { startLong(); return true; }
 		// 绘图工具：包浆/水印/高亮按子工具直选。
@@ -6885,8 +6890,8 @@ void WinCap::syncQrcodePanel()
 	if (!cutMask || !rectNearlyEqual(codeCardRect_, cutMask->maskRect)) closeQrcodeCard();
 }
 
-// 手动入口（快捷键 Q）：完整的一遍（tryHarder + tryRotate），
-// 识别不到就摆一张"未识别到二维码"的空卡，不要静默失败。
+// 手动入口（工具栏按钮 / 快捷键 Q）：完整的一遍（tryHarder + tryRotate），
+// 若紧贴框选导致缺少静区，自动补白边再试一遍；仍识别不到就摆一张"未识别到二维码"的空卡。
 void WinCap::startQrcode()
 {
 	std::vector<BYTE> pixels;
@@ -6894,8 +6899,26 @@ void WinCap::startQrcode()
 	if (!exportSelection(pixels, cw, ch, false, false)) return;
 	if (!cutMask || !cutMask->hasRect()) { close(); return; }
 
+	// 与识别/翻译面板互斥：开二维码卡前先收起文字识别浮层与绘图属性栏
+	if (toolOcr) clearOcrPanel();
+	if (toolCap) toolCap->cancelSelect();
+
 	const D2D1_RECT_U crop = pixelAlignedRect(cutMask->maskRect);
 	auto hits = Util::readCodes(cw, ch, pixels.data(), true);
+	int padUsed = 0;
+	if (hits.empty() && cw > 0 && ch > 0) {
+		// 紧框可能裁掉二维码四周静区：补一圈白边再解码一次，显著提高紧框解码率
+		const int pad = std::clamp((std::min)(cw, ch) / 10, 16, 48);
+		const int pw = cw + pad * 2;
+		const int ph = ch + pad * 2;
+		std::vector<BYTE> padded((size_t)pw * ph * 4, 0xFF);
+		for (int y = 0; y < ch; ++y) {
+			memcpy(padded.data() + ((size_t)(y + pad) * pw + pad) * 4,
+				pixels.data() + (size_t)y * cw * 4, (size_t)cw * 4);
+		}
+		hits = Util::readCodes(pw, ph, padded.data(), true);
+		if (!hits.empty()) padUsed = pad;
+	}
 
 	// 选一个主码：优先最大的那个（用户框了一片时，最大的最像他想要的）
 	int best = -1;
@@ -6912,8 +6935,12 @@ void WinCap::startQrcode()
 	bool url = false;
 	if (best >= 0) {
 		const auto& h = hits[(size_t)best];
-		anchor = D2D1::RectF((float)(crop.left + h.rect.left), (float)(crop.top + h.rect.top),
-			(float)(crop.left + h.rect.right), (float)(crop.top + h.rect.bottom));
+		const int rl = std::clamp((int)h.rect.left - padUsed, 0, cw);
+		const int rt = std::clamp((int)h.rect.top - padUsed, 0, ch);
+		const int rr = std::clamp((int)h.rect.right - padUsed, rl, cw);
+		const int rb = std::clamp((int)h.rect.bottom - padUsed, rt, ch);
+		anchor = D2D1::RectF((float)(crop.left + rl), (float)(crop.top + rt),
+			(float)(crop.left + rr), (float)(crop.top + rb));
 		text = h.text;
 		url = isHttpUrl(h.text);
 	}
@@ -6940,6 +6967,7 @@ void WinCap::showQrCardAt(const D2D1_RECT_F& anchor, const std::wstring& text, b
 	if (url) ex |= WS_EX_NOACTIVATE;
 	toolQrcode->createNativeWindow(ex, WS_POPUP);
 	SetWindowLongPtr(toolQrcode->hwnd, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(hwnd));
+	if (toolCap) toolCap->syncActionStates();
 }
 
 void WinCap::closeQrcodeCard()
@@ -6948,6 +6976,7 @@ void WinCap::closeQrcodeCard()
 	if (!toolQrcode) return;
 	toolQrcode->close();
 	toolQrcode.reset();
+	if (toolCap) toolCap->syncActionStates();
 }
 
 void WinCap::openCodeCard(int badgeIndex)

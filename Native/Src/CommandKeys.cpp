@@ -102,6 +102,7 @@ namespace
 		{ L"cmd_video_record",    kGrpCapture, L"cmdkey.videoRecord",    Scope::Session, Scene::Capture, kCapture, true, false, L"" },
 		{ L"cmd_pin",             kGrpCapture, L"cmdkey.pin",            Scope::Session, Scene::Capture, kCapture, true, false, L"" },
 		{ L"cmd_ocr",             kGrpCapture, L"cmdkey.ocr",            Scope::Session, Scene::Capture, kCapture, true, false, L"W" },
+		{ L"cmd_qrcode",          kGrpCapture, L"cap.qrcode",            Scope::Session, Scene::Capture, kCapture, true, false, L"Q" },
 		{ L"cmd_translate",       kGrpCapture, L"cmdkey.translate",      Scope::Session, Scene::Capture, kCapture, true, false, L"F" },
 		{ L"cmd_scroll_capture",  kGrpCapture, L"cmdkey.scrollCapture",  Scope::Session, Scene::Capture, kCapture, true, false, L"" },
 		// 直接沿用上次截图的框选区域；框选阶段和调整阶段都可用。
@@ -165,6 +166,7 @@ namespace
 		{ L"cmd_mouse_through",   L"mouse-through", L"" },
 		{ L"cmd_pin",             L"pin", L"" },
 		{ L"cmd_ocr",             L"ocr", L"" },
+		{ L"cmd_qrcode",          L"qrcode", L"" },
 		{ L"cmd_translate",       L"translate", L"" },
 		{ L"cmd_scroll_capture",  L"long", L"" },
 	};

@@ -132,7 +132,7 @@ bool ToolCap::isAnnotationTool(const std::wstring& id)
 
 bool ToolCap::isCapFeature(const std::wstring& id)
 {
-	return id == L"long" || id == L"extra" || id == L"ocr" || id == L"translate";
+	return id == L"long" || id == L"extra" || id == L"ocr" || id == L"qrcode" || id == L"translate";
 }
 
 bool ToolCap::isPinHidden(const std::wstring& id)
@@ -579,13 +579,17 @@ AnnotHost* ToolCap::annotHost() const
 
 void ToolCap::syncOcrTranslateButtons()
 {
-	// 只有截图栏的「识别 / 翻译」是浮层开关，贴图栏走各自逻辑
+	// 只有截图栏的「识别 / 二维码 / 翻译」是浮层开关，贴图栏走各自逻辑
 	if (!winCap) return;
 	const bool hasPanel = winCap->hasOcrPanel();
 	const bool isTranslate = winCap->isTranslatePanel();
+	const bool hasQr = winCap->qrCardOpen();
 	for (auto* b : btns) {
 		if (b->id == L"ocr") {
 			if (hasPanel && !isTranslate) applySelectedStyle(b); else applyNormalStyle(b);
+		}
+		else if (b->id == L"qrcode") {
+			if (hasQr) applySelectedStyle(b); else applyNormalStyle(b);
 		}
 		else if (b->id == L"translate") {
 			if (hasPanel && isTranslate) applySelectedStyle(b); else applyNormalStyle(b);
@@ -1456,6 +1460,17 @@ void ToolCap::onClickCap(Ling::Button* btn)
 	}
 	else if (btn->id == L"long") {
 		winCap->startLong();
+	}
+	else if (btn->id == L"qrcode") {
+		if (winCap->qrCardOpen()) {
+			winCap->closeQrcodeCard();
+			winCap->refresh();
+		}
+		else {
+			winCap->startQrcode();
+		}
+		cancelSelect();
+		syncOcrTranslateButtons();
 	}
 	else if (btn->id == L"translate") {
 		winCap->startTranslate();

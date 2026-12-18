@@ -40,7 +40,7 @@ namespace ToolbarStore {
 			//   椭圆已并入「矩形」的属性栏变体，**不再是独立槽位**；橡皮擦是独立槽位。
 			st.active = { L"show-cursor", L"rect", L"arrow", L"pen",
 				L"text", L"serial-number", L"mosaic", L"eraser", L"split-0", L"undo", L"split-1",
-				L"extra", L"fixed", L"ocr", L"translate", L"scroll-screenshot",
+				L"extra", L"fixed", L"ocr", L"qrcode", L"translate", L"scroll-screenshot",
 				L"save", L"cancel", L"confirm" };
 		}
 		else if (kind == 1) {
@@ -92,6 +92,25 @@ namespace ToolbarStore {
 		dropMerged(st.active);
 		dropMerged(st.inactive);
 		if (st.active.empty()) return def;
+		// 兼容旧配置：截图栏新增独立「二维码识别」槽位，旧布局里没有时补在「文字识别」右侧
+		if (kind == 0) {
+			const bool hasQr = std::find(st.active.begin(), st.active.end(), L"qrcode") != st.active.end()
+				|| std::find(st.inactive.begin(), st.inactive.end(), L"qrcode") != st.inactive.end();
+			if (!hasQr) {
+				auto it = std::find(st.active.begin(), st.active.end(), L"ocr");
+				size_t pos = 0;
+				if (it != st.active.end()) {
+					pos = (size_t)(it - st.active.begin()) + 1;
+				}
+				else {
+					auto tr = std::find(st.active.begin(), st.active.end(), L"translate");
+					if (tr == st.active.end()) tr = std::find(st.active.begin(), st.active.end(), L"save");
+					pos = (tr == st.active.end()) ? st.active.size() : (size_t)(tr - st.active.begin());
+				}
+				st.active.insert(st.active.begin() + pos, L"qrcode");
+				dropped = true;
+			}
+		}
 		// 兼容旧配置：白板槽位是后加的，旧布局里没有。补在「穿透」右边，
 		// 设置页的工具栏编辑器里才看得到它。
 		if (kind == 2) {
@@ -281,6 +300,7 @@ namespace ToolbarStore {
 		if (id == L"extra") return Icon::Video;
 		if (id == L"fixed") return Icon::Pin;
 		if (id == L"ocr") return Icon::Ocr;
+		if (id == L"qrcode") return Icon::Qrcode;
 		if (id == L"translate") return Icon::Translate;
 		if (id == L"scroll-screenshot") return Icon::LongShot;
 		if (id == L"save") return Icon::Save;
