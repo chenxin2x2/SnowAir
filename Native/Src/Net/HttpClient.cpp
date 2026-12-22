@@ -55,10 +55,13 @@ namespace {
 	}
 
 	// 复用同一个 agile HttpClient 以保持 HTTPS Keep-Alive / HTTP/2 连接池（省去连续翻译的重复 TCP+TLS 握手）。
-	// 用裸指针避免进程退出时在 CoUninitialize 之后的静态析构阶段触发 WinRT Release 崩溃；
-	// 正常退出由 App::dispose -> SnowHttp::dispose 提前释放。
+	// WinRT 投影类型禁用了直接 new，用普通结构体包装并以裸指针持有，避免进程退出时在
+	// CoUninitialize 之后的静态析构阶段触发 WinRT Release 崩溃；正常退出由 App::dispose -> SnowHttp::dispose 提前释放。
+	struct SharedHttpHolder {
+		winrt::Windows::Web::Http::HttpClient client;
+	};
 	std::mutex g_clientMtx;
-	winrt::Windows::Web::Http::HttpClient* g_sharedClient = nullptr;
+	SharedHttpHolder* g_sharedClient = nullptr;
 	bool g_clientDisposed = false;
 
 	winrt::Windows::Web::Http::HttpClient getSharedClient()
@@ -66,19 +69,19 @@ namespace {
 		std::lock_guard<std::mutex> lk(g_clientMtx);
 		if (g_clientDisposed) return makeClient();
 		if (!g_sharedClient) {
-			g_sharedClient = new winrt::Windows::Web::Http::HttpClient(makeClient());
+			g_sharedClient = new SharedHttpHolder{ makeClient() };
 		}
-		return *g_sharedClient;
+		return g_sharedClient->client;
 	}
 
 	// 网络传输级失败（例如系统代理切换或半开连接失效）时丢弃旧连接池，下次自动重建；
 	// 不调用 Close()，让其他并发请求自然结束后由引用计数释放，避免中断在途请求。
 	void resetSharedClient(winrt::Windows::Web::Http::HttpClient const& failed)
 	{
-		winrt::Windows::Web::Http::HttpClient* old = nullptr;
+		SharedHttpHolder* old = nullptr;
 		{
 			std::lock_guard<std::mutex> lk(g_clientMtx);
-			if (g_sharedClient && *g_sharedClient == failed) {
+			if (g_sharedClient && g_sharedClient->client == failed) {
 				old = g_sharedClient;
 				g_sharedClient = nullptr;
 			}
@@ -249,7 +252,7 @@ bool downloadFile(const std::wstring& url, const std::filesystem::path& dest,
 
 void dispose()
 {
-	winrt::Windows::Web::Http::HttpClient* old = nullptr;
+	SharedHttpHolder* old = nullptr;
 	{
 		std::lock_guard<std::mutex> lk(g_clientMtx);
 		g_clientDisposed = true;
@@ -257,7 +260,7 @@ void dispose()
 		g_sharedClient = nullptr;
 	}
 	if (old) {
-		try { old->Close(); } catch (...) {}
+		try { old->client.Close(); } catch (...) {}
 		delete old;
 	}
 }
