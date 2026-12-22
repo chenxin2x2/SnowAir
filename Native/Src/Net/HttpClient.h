@@ -26,4 +26,7 @@ namespace SnowHttp {
 	bool downloadFile(const std::wstring& url, const std::filesystem::path& dest,
 		std::function<void(uint64_t got, uint64_t total)> onProgress = nullptr,
 		int attempts = 3);
+
+	// 进程退出前（CoUninitialize 之前）释放复用的共享 HttpClient
+	void dispose();
 }

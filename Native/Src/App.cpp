@@ -22,6 +22,7 @@
 #include "Ocr/LwPpOcrEngine.h"
 #include "Ocr/OneOcrEngine.h"
 #include "Translate/BergamotEngine.h"
+#include "Net/HttpClient.h"
 #include "Plugin/PluginHost.h"
 #include "SingleInstance.h"
 #include <dbghelp.h>
@@ -233,6 +234,7 @@ void App::dispose()
     WinSetting::dispose();
     // 标注复制缓冲里的形状可能还挂着设备资源，Ling::dispose 拆设备前先清掉
     AnnotHost::clearShapeClipboard();
+    SnowHttp::dispose();
     Lang::dispose();
     Setting::dispose();
     app.reset();

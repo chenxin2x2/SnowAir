@@ -881,13 +881,16 @@ TranslateResult customLlmTranslate(const TranslateRequest& req)
 		}
 
 		const int maxTokens = (int)std::min<size_t>(4096, chunk.text.size() * 4 + 256);
-		auto buildBody = [&](bool disableReasoning) {
+		const bool hasOrSuffix = openRouter && (endsWithNoCase(model, L":nitro") || endsWithNoCase(model, L":floor"));
+		const bool defaultLatencyRoute = openRouter && !hasOrSuffix;
+		auto buildBody = [&](bool disableReasoning, bool latencyRoute) {
 			std::string b = std::string("{\"model\":\"") + jsonEscape(model)
 				+ "\",\"messages\":[{\"role\":\"system\",\"content\":\"" + jsonEscape(sysPrompt)
 				+ "\"},{\"role\":\"user\",\"content\":\"" + jsonEscape(userPrompt) + "\"}]"
 				+ ",\"temperature\":0,\"max_tokens\":" + std::to_string(maxTokens)
 				+ ",\"stream\":false";
 			if (disableReasoning) b += ",\"reasoning\":{\"enabled\":false}";
+			if (latencyRoute) b += ",\"provider\":{\"sort\":\"latency\"}";
 			b += "}";
 			return b;
 		};
@@ -899,17 +902,38 @@ TranslateResult customLlmTranslate(const TranslateRequest& req)
 		headers[L"X-Title"] = L"SnowAir";
 
 		const ULONGLONG t0 = GetTickCount64();
-		auto resp = SnowHttp::post(url, buildBody(openRouter), L"application/json", headers);
-		// 少数强制开启推理的模型在 OpenRouter 上对 reasoning.enabled=false 会回 400：自动去掉该字段重试一次
+		bool useDisableReasoning = openRouter;
+		bool useLatencyRoute = defaultLatencyRoute;
+		auto resp = SnowHttp::post(url, buildBody(useDisableReasoning, useLatencyRoute), L"application/json", headers);
+		// 少数强制开启推理或不支持附加路由参数的端点在 400 时自动去掉对应字段重试一次
 		if (!resp.ok && openRouter && resp.status == 400) {
 			std::string lb = resp.body;
 			for (char& ch : lb) ch = (char)tolower((unsigned char)ch);
-			if (lb.find("reasoning") != std::string::npos || lb.find("mandatory") != std::string::npos) {
-				resp = SnowHttp::post(url, buildBody(false), L"application/json", headers);
+			bool retry = false;
+			if (useDisableReasoning && (lb.find("reasoning") != std::string::npos || lb.find("mandatory") != std::string::npos)) {
+				useDisableReasoning = false;
+				retry = true;
+			}
+			if (useLatencyRoute && lb.find("provider") != std::string::npos) {
+				useLatencyRoute = false;
+				retry = true;
+			}
+			if (retry) {
+				resp = SnowHttp::post(url, buildBody(useDisableReasoning, useLatencyRoute), L"application/json", headers);
 			}
 		}
 		const ULONGLONG cost = GetTickCount64() - t0;
+		std::wstring routedVia;
+		if (resp.ok && !resp.body.empty() && resp.body.front() == '{') {
+			try {
+				auto obj = winrt::Windows::Data::Json::JsonObject::Parse(winrt::to_hstring(resp.body));
+				if (obj.HasKey(L"provider"))
+					routedVia = obj.GetNamedString(L"provider", L"").c_str();
+			}
+			catch (...) {}
+		}
 		RunLog::info(L"translate(custom): model=" + model
+			+ (routedVia.empty() ? L"" : (L" via=" + routedVia))
 			+ L" lines=" + std::to_wstring(chunkLines.size())
 			+ L" chars=" + std::to_wstring(chunk.text.size())
 			+ L" status=" + std::to_wstring(resp.status)

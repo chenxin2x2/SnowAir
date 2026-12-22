@@ -2,6 +2,7 @@
 #include "HttpClient.h"
 #include <fstream>
 #include <chrono>
+#include <mutex>
 #include <winrt/Windows.Web.Http.h>
 #include <winrt/Windows.Web.Http.Headers.h>
 #include <winrt/Windows.Web.Http.Filters.h>
@@ -45,10 +46,44 @@ namespace {
 	{
 		winrt::Windows::Web::Http::Filters::HttpBaseProtocolFilter filter;
 		filter.AllowAutoRedirect(true);
+		filter.MaxConnectionsPerServer(10);
+		filter.MaxVersion(HttpVersion::Http20);
 		winrt::Windows::Web::Http::HttpClient client(filter);
 		client.DefaultRequestHeaders().UserAgent().TryParseAdd(
 			L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36");
 		return client;
+	}
+
+	// 复用同一个 agile HttpClient 以保持 HTTPS Keep-Alive / HTTP/2 连接池（省去连续翻译的重复 TCP+TLS 握手）。
+	// 用裸指针避免进程退出时在 CoUninitialize 之后的静态析构阶段触发 WinRT Release 崩溃；
+	// 正常退出由 App::dispose -> SnowHttp::dispose 提前释放。
+	std::mutex g_clientMtx;
+	winrt::Windows::Web::Http::HttpClient* g_sharedClient = nullptr;
+	bool g_clientDisposed = false;
+
+	winrt::Windows::Web::Http::HttpClient getSharedClient()
+	{
+		std::lock_guard<std::mutex> lk(g_clientMtx);
+		if (g_clientDisposed) return makeClient();
+		if (!g_sharedClient) {
+			g_sharedClient = new winrt::Windows::Web::Http::HttpClient(makeClient());
+		}
+		return *g_sharedClient;
+	}
+
+	// 网络传输级失败（例如系统代理切换或半开连接失效）时丢弃旧连接池，下次自动重建；
+	// 不调用 Close()，让其他并发请求自然结束后由引用计数释放，避免中断在途请求。
+	void resetSharedClient(winrt::Windows::Web::Http::HttpClient const& failed)
+	{
+		winrt::Windows::Web::Http::HttpClient* old = nullptr;
+		{
+			std::lock_guard<std::mutex> lk(g_clientMtx);
+			if (g_sharedClient && *g_sharedClient == failed) {
+				old = g_sharedClient;
+				g_sharedClient = nullptr;
+			}
+		}
+		delete old;
 	}
 
 	::SnowHttp::Response fromResponse(winrt::Windows::Web::Http::HttpResponseMessage const& resp,
@@ -83,8 +118,9 @@ Response get(const std::wstring& url, const std::map<std::wstring, std::wstring>
 	using namespace winrt::Windows::Foundation;
 	using namespace winrt::Windows::Web::Http;
 	Response out;
+	HttpClient client{ nullptr };
 	try {
-		auto client = makeClient();
+		client = getSharedClient();
 		HttpRequestMessage req(HttpMethod::Get(), Uri(url));
 		for (auto& [k, v] : headers) {
 			try { req.Headers().TryAppendWithoutValidation(k, v); }
@@ -93,15 +129,18 @@ Response get(const std::wstring& url, const std::map<std::wstring, std::wstring>
 		auto op = client.SendRequestAsync(req);
 		if (!waitOp(op, kHttpTimeoutSec)) {
 			out.error = L"请求超时";
+			resetSharedClient(client);
 			return out;
 		}
 		out = fromResponse(op.GetResults());
 	}
 	catch (winrt::hresult_error const& e) {
 		out.error = e.message().c_str();
+		if (client) resetSharedClient(client);
 	}
 	catch (...) {
 		out.error = L"网络请求失败";
+		if (client) resetSharedClient(client);
 	}
 	return out;
 }
@@ -116,8 +155,9 @@ Response post(const std::wstring& url, const std::string& bodyUtf8,
 	using namespace winrt::Windows::Web::Http::Headers;
 	using namespace winrt::Windows::Storage::Streams;
 	Response out;
+	HttpClient client{ nullptr };
 	try {
-		auto client = makeClient();
+		client = getSharedClient();
 		HttpRequestMessage req(HttpMethod::Post(), Uri(url));
 		for (auto& [k, v] : headers) {
 			if (_wcsicmp(k.c_str(), L"Content-Type") == 0) continue;
@@ -134,15 +174,18 @@ Response post(const std::wstring& url, const std::string& bodyUtf8,
 		auto op = client.SendRequestAsync(req);
 		if (!waitOp(op, kHttpTimeoutSec)) {
 			out.error = L"请求超时";
+			resetSharedClient(client);
 			return out;
 		}
 		out = fromResponse(op.GetResults());
 	}
 	catch (winrt::hresult_error const& e) {
 		out.error = e.message().c_str();
+		if (client) resetSharedClient(client);
 	}
 	catch (...) {
 		out.error = L"网络请求失败";
+		if (client) resetSharedClient(client);
 	}
 	return out;
 }
@@ -202,6 +245,21 @@ bool downloadFile(const std::wstring& url, const std::filesystem::path& dest,
 		if (i + 1 < attempts) Sleep(700 * (DWORD)(i + 1));
 	}
 	return false;
+}
+
+void dispose()
+{
+	winrt::Windows::Web::Http::HttpClient* old = nullptr;
+	{
+		std::lock_guard<std::mutex> lk(g_clientMtx);
+		g_clientDisposed = true;
+		old = g_sharedClient;
+		g_sharedClient = nullptr;
+	}
+	if (old) {
+		try { old->Close(); } catch (...) {}
+		delete old;
+	}
 }
 
 } // namespace SnowHttp
