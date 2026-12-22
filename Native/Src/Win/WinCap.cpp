@@ -172,8 +172,13 @@ namespace
 	// 译文缓存的"设置键"：换服务 / 换翻译方向 / 换识别引擎，缓存都要作废
 	std::wstring translateCacheKey(const TranslateRequest& req)
 	{
-		return req.provider + L"|" + req.sourceLang + L"|" + req.targetLang + L"|"
+		std::wstring key = req.provider + L"|" + req.sourceLang + L"|" + req.targetLang + L"|"
 			+ std::to_wstring(Setting::get()->getOcrEngine());
+		if (_wcsicmp(req.provider.c_str(), TranslateProvider::Custom) == 0) {
+			key += L"|" + Setting::get()->getTranslateCustomUrl()
+				+ L"|" + Setting::get()->getTranslateCustomModel();
+		}
+		return key;
 	}
 
 	// 「显示光标」：会话开始那一刻鼠标下面那个**真实窗口**正在用的光标。

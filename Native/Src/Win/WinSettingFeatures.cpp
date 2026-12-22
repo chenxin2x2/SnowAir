@@ -12,6 +12,7 @@
 #include "../Ocr/OcrPackVariant.h"
 #include "../Ocr/LwPpOcrEngine.h"
 #include "../Translate/TranslateTypes.h"
+#include "../Translate/TranslateService.h"
 #include "../Plugin/PluginHost.h"
 #include "WinCap.h"
 #include "WinSetting.h"
@@ -1519,9 +1520,7 @@ void WinSettingFeatures::buildOcr(Ling::Node* p)
 void WinSettingFeatures::buildTranslate(Ling::Node* p)
 {
 	auto* s = Setting::get();
-	// 只提供非 AI 的翻译引擎：在线免费接口（微软/谷歌/有道/百度/Index-Translate）
-	// + 离线 Bergamot。
-	// （已移除 AI 模型翻译与「自定义 API」配置：不再有 URL / Key / 模型 / 提示词等设置。）
+	// 预置翻译引擎（有道/百度/Index-Translate/微软/谷歌/离线）+ 自定义模型（OpenRouter / OpenAI 兼容）
 	struct Item { const wchar_t* id; const wchar_t* labKey; };
 	const Item items[] = {
 		{ L"youdao",    L"setting.fnTransYoudao" },
@@ -1530,6 +1529,7 @@ void WinSettingFeatures::buildTranslate(Ling::Node* p)
 		{ L"microsoft", L"setting.fnTransMs" },
 		{ L"google",    L"setting.fnTransGoogle" },
 		{ L"offline",   L"setting.fnTransOffline" },
+		{ L"custom",    L"setting.fnTransCustom" },
 	};
 	std::vector<std::wstring> svcLabs, svcIds;
 	for (auto& it : items) {
@@ -1540,15 +1540,21 @@ void WinSettingFeatures::buildTranslate(Ling::Node* p)
 	auto curP = s->getTranslateProvider();
 	for (int i = 0; i < (int)svcIds.size(); i++)
 		if (_wcsicmp(svcIds[i].c_str(), curP.c_str()) == 0) si = i;
+	const bool isCustom = _wcsicmp(curP.c_str(), TranslateProvider::Custom) == 0;
 
 	// 与文字识别「模型规格」同一套半栏布局：行 = 两个 50% 列，落单也保持半宽
 
 	// 第一行：翻译服务 | 字典模式
 	auto* row1 = halfRow(p);
 	SettingUi::selectRow(halfCol(row1, false), Lang::get(L"setting.fnTransService"), svcLabs, si,
-		[svcIds](int i, const std::wstring&) {
-			if (i >= 0 && i < (int)svcIds.size())
-				Setting::get()->setTranslateProvider(svcIds[i]);
+		[this, svcIds](int i, const std::wstring&) {
+			if (i < 0 || i >= (int)svcIds.size()) return;
+			const std::wstring prev = Setting::get()->getTranslateProvider();
+			Setting::get()->setTranslateProvider(svcIds[i]);
+			syncRestoreState();
+			const bool wasCustom = _wcsicmp(prev.c_str(), TranslateProvider::Custom) == 0;
+			const bool nowCustom = _wcsicmp(svcIds[i].c_str(), TranslateProvider::Custom) == 0;
+			if (wasCustom != nowCustom) this->deferRebuildTab(3);
 		}, true);
 	SettingUi::toggleRow(halfCol(row1, true), Lang::get(L"setting.fnDictMode"), s->getTranslateDictMode(),
 		[](bool on) { Setting::get()->setTranslateDictMode(on); }, true);
@@ -1561,6 +1567,99 @@ void WinSettingFeatures::buildTranslate(Ling::Node* p)
 		s->getTranslateCopyImage(),
 		[](bool on) { Setting::get()->setTranslateCopyImage(on); }, true,
 		Lang::get(L"setting.fnTransCopyImageTip"));
+
+	// 自定义模型配置卡：选中「自定义模型」时展开（支持 OpenRouter 及任意 OpenAI 兼容接口）
+	if (isCustom) {
+		auto* card = SettingUi::groupCard(p,
+			Lang::get(L"setting.fnTransCustomCard"),
+			Lang::get(L"setting.fnTransCustomCardDesc"));
+
+		auto configureInput = [](Ling::TextBox* box, std::function<void(const std::wstring&)> saveFn) {
+			if (!box) return;
+			box->setSingleLine(true);
+			box->setWidth(320.f);
+			box->onTextChanged.add([saveFn](Ling::TextBox*, const std::wstring& text) {
+				if (saveFn) saveFn(text);
+			});
+		};
+
+		auto saveUrl = [](const std::wstring& v) { Setting::get()->setTranslateCustomUrl(v); };
+		auto* urlBox = SettingUi::textRow(card,
+			Lang::get(L"setting.fnTransCustomUrl"),
+			Lang::get(L"setting.fnTransCustomUrlDesc"),
+			s->getTranslateCustomUrl(),
+			L"https://openrouter.ai/api/v1/chat/completions",
+			saveUrl, false);
+		configureInput(urlBox, saveUrl);
+
+		SettingUi::separator(card);
+
+		auto saveKey = [](const std::wstring& v) { Setting::get()->setTranslateCustomKey(v); };
+		auto* keyBox = SettingUi::textRow(card,
+			Lang::get(L"setting.fnTransCustomKey"),
+			Lang::get(L"setting.fnTransCustomKeyDesc"),
+			s->getTranslateCustomKey(),
+			L"sk-or-v1-...",
+			saveKey, false);
+		configureInput(keyBox, saveKey);
+
+		SettingUi::separator(card);
+
+		auto saveModel = [](const std::wstring& v) { Setting::get()->setTranslateCustomModel(v); };
+		auto* modelBox = SettingUi::textRow(card,
+			Lang::get(L"setting.fnTransCustomModel"),
+			Lang::get(L"setting.fnTransCustomModelDesc"),
+			s->getTranslateCustomModel(),
+			L"tencent/hunyuan-a13b-instruct",
+			saveModel, false);
+		configureInput(modelBox, saveModel);
+
+		SettingUi::separator(card);
+
+		auto testRow = SettingUi::optionRow(card,
+			Lang::get(L"setting.fnTransCustomTestTitle"),
+			Lang::get(L"setting.fnTransCustomTestHint"), false);
+		Ling::Label* statusLab = testRow.desc;
+		auto testing = std::make_shared<bool>(false);
+		auto weak = getWeakThis();
+		SettingUi::btnOutline(testRow.ctrlBox, Lang::get(L"setting.fnTransCustomTestBtn"),
+			[this, weak, urlBox, keyBox, modelBox, statusLab, testing]() {
+				if (*testing) return;
+				if (urlBox) Setting::get()->setTranslateCustomUrl(urlBox->getText());
+				if (keyBox) Setting::get()->setTranslateCustomKey(keyBox->getText());
+				if (modelBox) Setting::get()->setTranslateCustomModel(modelBox->getText());
+				*testing = true;
+				if (statusLab) {
+					statusLab->setColor(SettingTheme::textMuted);
+					statusLab->setText(Lang::get(L"setting.fnTransCustomTesting"));
+				}
+				if (win) win->refresh();
+				TranslateRequest req;
+				req.text = L"Hello";
+				req.sourceLang = L"en";
+				req.targetLang = L"zh-CN";
+				req.provider = TranslateProvider::Custom;
+				TranslateService::instance().translate(req,
+					[this, weak, statusLab, testing](const TranslateResult& res) {
+						auto* app = Ling::App::get();
+						if (!app) return;
+						app->dq.TryEnqueue([this, weak, statusLab, testing, res]() {
+							*testing = false;
+							if (!weak.lock() || !statusLab) return;
+							if (res.ok) {
+								statusLab->setColor(SettingTheme::accentGreen);
+								statusLab->setText(Lang::get(L"setting.fnTransCustomTestOk") + res.text);
+							}
+							else {
+								statusLab->setColor(SettingTheme::destructive);
+								statusLab->setText(Lang::get(L"setting.fnTransCustomTestFail")
+									+ (res.error.empty() ? L"未知错误" : res.error));
+							}
+							if (win) win->refresh();
+						});
+					});
+			});
+	}
 }
 
 void WinSettingFeatures::showTrailDepthDialog(std::function<void(int)> onConfirm,

@@ -133,6 +133,13 @@ public:
 	void setQuickTranslateNewSession(bool on);
 	std::wstring getTranslateMsTone();           // 微软翻译语气：standard / informal / formal
 	void setTranslateMsTone(const std::wstring& v);
+	// 自定义模型翻译（OpenRouter / 任意 OpenAI 兼容接口）
+	std::wstring getTranslateCustomUrl();
+	void setTranslateCustomUrl(const std::wstring& v);
+	std::wstring getTranslateCustomKey();
+	void setTranslateCustomKey(const std::wstring& v);
+	std::wstring getTranslateCustomModel();
+	void setTranslateCustomModel(const std::wstring& v);
 	// 「功能提示」总开关：开则在设置项旁显示说明问号（默认开）
 	bool getFeatureTips();
 	void setFeatureTips(bool on);

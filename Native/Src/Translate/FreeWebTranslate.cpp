@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "FreeWebTranslate.h"
 #include "../Net/HttpClient.h"
+#include "../Setting.h"
 #include <cstring>
 #include <cstdio>
 #include <cstddef>
@@ -692,8 +693,167 @@ TranslateResult indexTranslate(const TranslateRequest& req)
 	return r;
 }
 
+// ---------- 自定义模型（OpenRouter / 任意 OpenAI 兼容 Chat Completions）----------
+constexpr const wchar_t* kDefaultOpenRouterUrl = L"https://openrouter.ai/api/v1/chat/completions";
+constexpr size_t kCustomChunkChars = 2000;
+
+bool endsWithNoCase(const std::wstring& s, const std::wstring& suffix)
+{
+	if (s.size() < suffix.size()) return false;
+	return _wcsicmp(s.c_str() + (s.size() - suffix.size()), suffix.c_str()) == 0;
+}
+
+bool isLocalhostUrl(const std::wstring& url)
+{
+	std::wstring lower = url;
+	for (auto& c : lower) c = (wchar_t)towlower(c);
+	return lower.find(L"://localhost") != std::wstring::npos
+		|| lower.find(L"://127.0.0.1") != std::wstring::npos
+		|| lower.find(L"://[::1]") != std::wstring::npos;
+}
+
+std::wstring customHttpError(const SnowHttp::Response& resp)
+{
+	std::wstring msg;
+	if (resp.status == 401) msg = L"API Key 无效或未授权（HTTP 401）";
+	else if (resp.status == 402) msg = L"账户余额不足（HTTP 402）";
+	else if (resp.status == 404) msg = L"接口地址或模型名称不存在（HTTP 404）";
+	else if (resp.status == 429) msg = L"请求过于频繁或已触发限流（HTTP 429）";
+	else if (resp.status == 504) msg = L"模型响应超时（HTTP 504）";
+	else if (resp.status) msg = L"自定义模型服务异常（HTTP " + std::to_wstring(resp.status) + L"）";
+	else msg = resp.error.empty() ? L"自定义模型请求失败" : resp.error;
+
+	if (!resp.body.empty() && resp.body.front() == '{') {
+		try {
+			auto obj = winrt::Windows::Data::Json::JsonObject::Parse(winrt::to_hstring(resp.body));
+			if (obj.HasKey(L"error")) {
+				auto e = obj.GetNamedObject(L"error", nullptr);
+				std::wstring m = e ? e.GetNamedString(L"message", L"").c_str() : L"";
+				if (!m.empty()) {
+					msg = (resp.status ? (L"HTTP " + std::to_wstring(resp.status) + L": ") : L"") + m;
+				}
+			}
+		}
+		catch (...) {}
+	}
+	return msg;
+}
+
+bool parseOpenAiReply(const std::string& body, std::wstring& out, std::wstring& err)
+{
+	try {
+		auto obj = winrt::Windows::Data::Json::JsonObject::Parse(winrt::to_hstring(body));
+		if (obj.HasKey(L"error")) {
+			auto e = obj.GetNamedObject(L"error", nullptr);
+			std::wstring m = e ? e.GetNamedString(L"message", L"").c_str() : L"";
+			err = m.empty() ? L"自定义模型返回错误" : m;
+			return false;
+		}
+		if (!obj.HasKey(L"choices")) { err = L"自定义模型返回格式异常（缺少 choices）"; return false; }
+		auto choices = obj.GetNamedArray(L"choices", nullptr);
+		if (!choices || choices.Size() == 0) { err = L"自定义模型返回空结果"; return false; }
+		auto msg = choices.GetObjectAt(0).GetNamedObject(L"message", nullptr);
+		if (!msg) { err = L"自定义模型返回格式异常（缺少 message）"; return false; }
+		std::wstring text = msg.GetNamedString(L"content", L"").c_str();
+		// 推理型模型（如 Hunyuan-A13B / DeepSeek-R1）可能在正文前输出 <think>...</think>
+		const size_t p = text.find(L"</think>");
+		if (p != std::wstring::npos) text = text.substr(p + 8);
+		text = trimWs(std::move(text));
+		if (text.empty()) { err = L"自定义模型返回空结果"; return false; }
+		out = std::move(text);
+		return true;
+	}
+	catch (...) {
+		err = L"自定义模型返回格式异常";
+		return false;
+	}
+}
+
+TranslateResult customLlmTranslate(const TranslateRequest& req)
+{
+	TranslateResult r;
+	r.providerUsed = TranslateProvider::Custom;
+
+	const std::wstring text = trimWs(req.text);
+	if (text.empty()) { r.ok = true; return r; }
+
+	auto* st = Setting::get();
+	const std::wstring url = normalizeCustomEndpoint(st ? st->getTranslateCustomUrl() : L"");
+	const std::wstring apiKey = trimWs(st ? st->getTranslateCustomKey() : L"");
+	const std::wstring model = trimWs(st ? st->getTranslateCustomModel() : L"");
+
+	if (model.empty()) {
+		r.error = L"请先在设置中填写自定义模型名称（如 tencent/hunyuan-a13b-instruct）";
+		return r;
+	}
+	if (apiKey.empty() && !isLocalhostUrl(url)) {
+		r.error = L"请先在设置中填写自定义模型 API Key";
+		return r;
+	}
+
+	const std::wstring sysPrompt =
+		L"你是一个专业翻译引擎，只输出最终译文，不要任何解释、前后缀或额外引号。"
+		L"多行文本请严格保持原有行数与顺序，一行对一行输出。";
+
+	std::wstring out;
+	for (auto& chunk : splitIndexText(text, kCustomChunkChars)) {
+		const std::wstring userPrompt = indexPrompt(req, chunk.text);
+		const int maxTokens = (int)std::min<size_t>(4096, chunk.text.size() * 4 + 256);
+		const std::string body = std::string("{\"model\":\"") + jsonEscape(model)
+			+ "\",\"messages\":[{\"role\":\"system\",\"content\":\"" + jsonEscape(sysPrompt)
+			+ "\"},{\"role\":\"user\",\"content\":\"" + jsonEscape(userPrompt) + "\"}]"
+			+ ",\"temperature\":0,\"max_tokens\":" + std::to_string(maxTokens)
+			+ ",\"stream\":false}";
+
+		std::map<std::wstring, std::wstring> headers;
+		headers[L"Accept"] = L"application/json";
+		if (!apiKey.empty()) headers[L"Authorization"] = L"Bearer " + apiKey;
+		headers[L"HTTP-Referer"] = L"https://github.com/CM-idea/SnowAir";
+		headers[L"X-Title"] = L"SnowAir";
+
+		auto resp = SnowHttp::post(url, body, L"application/json", headers);
+		if (!resp.ok) {
+			r.error = customHttpError(resp);
+			return r;
+		}
+		std::wstring piece, err;
+		if (!parseOpenAiReply(resp.body, piece, err)) {
+			r.error = std::move(err);
+			return r;
+		}
+		out += piece;
+		out += chunk.sep;
+	}
+	r.text = std::move(out);
+	r.ok = !r.text.empty();
+	if (!r.ok) r.error = L"自定义模型返回空结果";
+	return r;
+}
+
 } // namespace
 
+std::wstring normalizeCustomEndpoint(const std::wstring& rawUrl)
+{
+	std::wstring u = trimWs(rawUrl);
+	if (u.empty()) return kDefaultOpenRouterUrl;
+	while (!u.empty() && u.back() == L'/') u.pop_back();
+	if (u.empty()) return kDefaultOpenRouterUrl;
+	if (endsWithNoCase(u, L"/chat/completions")) return u;
+	if (endsWithNoCase(u, L"/v1") || endsWithNoCase(u, L"/api/v1") || endsWithNoCase(u, L"/v1beta"))
+		return u + L"/chat/completions";
+	// 仅填了域名（如 https://openrouter.ai 或 https://api.deepseek.com）时补全标准路径
+	const size_t schemePos = u.find(L"://");
+	const size_t hostStart = (schemePos == std::wstring::npos) ? 0 : schemePos + 3;
+	const size_t slashPos = u.find(L'/', hostStart);
+	if (slashPos == std::wstring::npos) {
+		std::wstring lower = u;
+		for (auto& c : lower) c = (wchar_t)towlower(c);
+		if (lower.find(L"openrouter.ai") != std::wstring::npos)
+			return u + L"/api/v1/chat/completions";
+		return u + L"/v1/chat/completions";
+	}
+	return u + L"/chat/completions";
+}
 
 void translate(const TranslateRequest& req, TranslateCallback cb)
 {
@@ -705,6 +865,7 @@ void translate(const TranslateRequest& req, TranslateCallback cb)
 		else if (p == TranslateProvider::Youdao) r = youdaoTranslate(req);
 		else if (p == TranslateProvider::Baidu) r = baiduTranslate(req);
 		else if (p == TranslateProvider::Index) r = indexTranslate(req);
+		else if (p == TranslateProvider::Custom) r = customLlmTranslate(req);
 		else r = microsoftTranslate(req);
 		if (cb) cb(r);
 	}).detach();

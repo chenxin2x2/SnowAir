@@ -13,6 +13,8 @@ namespace TranslateProvider {
 	inline constexpr const wchar_t* Baidu = L"baidu";
 	// Index-Translate（B站官方）免费公网 API（OpenAI 兼容、匿名可用）
 	inline constexpr const wchar_t* Index = L"index";
+	// 自定义模型（OpenRouter / 任意 OpenAI 兼容 Chat Completions 接口）
+	inline constexpr const wchar_t* Custom = L"custom";
 }
 
 // 快捷翻译 / 功能设置共用的一组主流语种（按默认展示顺序排列）。

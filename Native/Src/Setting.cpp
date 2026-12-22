@@ -2570,6 +2570,12 @@ void Setting::setQuickTranslateNewSession(bool on) { setFeatBool(L"quickTranslat
 // 微软翻译语气（仅微软在线翻译用）：standard 标准 / informal 非正式 / formal 正式
 std::wstring Setting::getTranslateMsTone() { return featStr(L"translateMsTone", L"standard"); }
 void Setting::setTranslateMsTone(const std::wstring& v) { setFeatStr(L"translateMsTone", v); }
+std::wstring Setting::getTranslateCustomUrl() { return featStr(L"translateCustomUrl", L"https://openrouter.ai/api/v1/chat/completions"); }
+void Setting::setTranslateCustomUrl(const std::wstring& v) { setFeatStr(L"translateCustomUrl", v); }
+std::wstring Setting::getTranslateCustomKey() { return featStr(L"translateCustomKey", L""); }
+void Setting::setTranslateCustomKey(const std::wstring& v) { setFeatStr(L"translateCustomKey", v); }
+std::wstring Setting::getTranslateCustomModel() { return featStr(L"translateCustomModel", L""); }
+void Setting::setTranslateCustomModel(const std::wstring& v) { setFeatStr(L"translateCustomModel", v); }
 void Setting::setTranslateDictMode(bool on) { setFeatBool(L"translateDictMode", on); }
 bool Setting::getFeatureTips() { return featBool(L"featureTips", true); }
 void Setting::setFeatureTips(bool on) { setFeatBool(L"featureTips", on); }

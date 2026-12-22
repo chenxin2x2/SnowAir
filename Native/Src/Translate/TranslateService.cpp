@@ -48,8 +48,9 @@ std::wstring TranslateService::resolveProvider(const std::wstring& preferred)
 	if (p.empty()) p = TranslateProvider::Youdao;
 	std::wstring lower = p;
 	for (auto& c : lower) c = (wchar_t)towlower(c);
-	// 老配置里可能残留已移除的 AI/第三方引擎名，统一回落到默认在线引擎
-	if (lower == L"ai" || lower == L"custom" || lower == L"qwen-flash" || lower == L"qwen-plus"
+	// 老配置里可能残留已移除的第三方引擎名，统一回落到默认在线引擎
+	if (lower == L"custom") return TranslateProvider::Custom;
+	if (lower == L"ai" || lower == L"qwen-flash" || lower == L"qwen-plus"
 		|| lower == L"deepseek-v4-flash" || lower == L"yandex" || lower == L"bing" || lower == L"deepl") {
 		return TranslateProvider::Youdao;
 	}
@@ -62,6 +63,10 @@ std::vector<std::wstring> TranslateService::providerChain(const std::wstring& pr
 {
 	std::vector<std::wstring> chain;
 	const std::wstring first = resolveProvider(preferred);
+	// 用户明确选了自定义模型（如 OpenRouter）：严格走自定义接口，不静默回落到预置引擎，
+	// 这样 Key / 模型名配置有误时能直接看到明确报错。
+	if (_wcsicmp(first.c_str(), TranslateProvider::Custom) == 0)
+		return { TranslateProvider::Custom };
 	const bool offlineFirst = _wcsicmp(first.c_str(), TranslateProvider::Offline) == 0;
 	// 用户明确选了离线：方向装齐了就只走离线（隐私/断网，也不用为每行等在线超时）。
 	// 这个方向的语言包没装时不把离线放在链首 —— 它必然失败，直接改走在线。
@@ -251,6 +256,9 @@ void TranslateService::translateSegments(const std::vector<std::wstring>& segmen
 			}
 
 			bool batched = false;
+			bool batchFatalFail = false;
+			const bool exclusiveCustom = (chain.size() == 1
+				&& _wcsicmp(chain[0].c_str(), TranslateProvider::Custom) == 0);
 			if (end - i > 1) {
 				std::wstring text;
 				for (size_t k = i; k < end; k++) {
@@ -271,6 +279,17 @@ void TranslateService::translateSegments(const std::vector<std::wstring>& segmen
 						lines.push_back(std::move(line));
 						start = pos + 1;
 					}
+					if (lines.size() != end - i) {
+						// 部分大模型会在译文行之间多插空行：滤掉纯空行后如果行数正好对齐就直接采用
+						std::vector<std::wstring> nonEmpty;
+						nonEmpty.reserve(lines.size());
+						for (auto& ln : lines) {
+							bool blank = true;
+							for (wchar_t ch : ln) if (!iswspace(ch)) { blank = false; break; }
+							if (!blank) nonEmpty.push_back(ln);
+						}
+						if (nonEmpty.size() == end - i) lines = std::move(nonEmpty);
+					}
 					if (lines.size() == end - i) {
 						for (size_t k = i; k < end; k++) translated[k] = std::move(lines[k - i]);
 						okCount += end - i;
@@ -278,8 +297,15 @@ void TranslateService::translateSegments(const std::vector<std::wstring>& segmen
 						batched = true;
 					}
 				}
+				else if (exclusiveCustom) {
+					// 自定义模型（如 OpenRouter）整批接口直接报错（Key 错 / 模型不存在 / 额度不足）：
+					// 不再拆成 N 条重复发请求，直接保留原文并上报错误。
+					for (size_t k = i; k < end; k++) translated[k] = segments[k];
+					if (lastErr.empty()) lastErr = tr.error.empty() ? L"未知错误" : tr.error;
+					batchFatalFail = true;
+				}
 			}
-			if (!batched) {
+			if (!batched && !batchFatalFail) {
 				for (size_t k = i; k < end; k++) {
 					TranslateRequest one = req;
 					one.sourceLang = plans[k].sourceLang;
@@ -293,6 +319,10 @@ void TranslateService::translateSegments(const std::vector<std::wstring>& segmen
 					else {
 						translated[k] = segments[k];
 						if (lastErr.empty()) lastErr = tr.error.empty() ? L"未知错误" : tr.error;
+						if (exclusiveCustom) {
+							for (size_t rest = k + 1; rest < end; rest++) translated[rest] = segments[rest];
+							break;
+						}
 					}
 				}
 			}

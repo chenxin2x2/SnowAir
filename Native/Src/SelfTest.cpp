@@ -13,6 +13,8 @@
 #include "Win/PixLens.h"
 #include "Win/CursorImage.h"
 #include "Win/LongMatch.h"
+#include "Translate/FreeWebTranslate.h"
+#include "Translate/TranslateService.h"
 #include <cstdio>
 
 namespace
@@ -860,6 +862,24 @@ int RunSelfTest()
 
 		check(!Util::encodeQrCode(L"", 320, qw, qh, qpx), L"二维码编码：空文本安全拒绝");
 		check(!Util::encodeQrCode(std::wstring(3100, L'A'), 320, qw, qh, qpx), L"二维码编码：超长文本安全拒绝");
+	}
+
+	// —— 自定义模型翻译（OpenRouter / OpenAI 兼容接口地址规范化 & 服务解析）——
+	{
+		check(TranslateService::resolveProvider(L"custom") == TranslateProvider::Custom,
+			L"自定义翻译服务：custom 解析保留");
+		check(FreeWebTranslate::normalizeCustomEndpoint(L"")
+			== L"https://openrouter.ai/api/v1/chat/completions",
+			L"自定义翻译地址：空值默认 OpenRouter");
+		check(FreeWebTranslate::normalizeCustomEndpoint(L"https://openrouter.ai/api/v1/")
+			== L"https://openrouter.ai/api/v1/chat/completions",
+			L"自定义翻译地址：OpenRouter Base URL 自动补全");
+		check(FreeWebTranslate::normalizeCustomEndpoint(L"https://openrouter.ai/api/v1/chat/completions")
+			== L"https://openrouter.ai/api/v1/chat/completions",
+			L"自定义翻译地址：完整端点保持不变");
+		check(FreeWebTranslate::normalizeCustomEndpoint(L"http://127.0.0.1:11434/v1")
+			== L"http://127.0.0.1:11434/v1/chat/completions",
+			L"自定义翻译地址：本机 OpenAI 兼容 Base URL 自动补全");
 	}
 
 	if (g_log)

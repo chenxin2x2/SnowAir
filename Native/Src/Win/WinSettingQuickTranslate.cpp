@@ -98,6 +98,7 @@ namespace {
 		{ L"microsoft", L"setting.fnTransMs" },
 		{ L"google",    L"setting.fnTransGoogle" },
 		{ L"offline",   L"setting.fnTransOffline" },
+		{ L"custom",    L"setting.fnTransCustom" },
 	};
 	constexpr int kProviderCount = (int)(sizeof(kProviders) / sizeof(kProviders[0]));
 
