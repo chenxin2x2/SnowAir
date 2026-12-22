@@ -2,6 +2,7 @@
 #include "OcrService.h"
 #include "SystemOcr.h"
 #include "LwPpOcrEngine.h"
+#include "OneOcrEngine.h"
 #include "../Setting.h"
 
 #include <vector>
@@ -18,6 +19,7 @@ std::wstring OcrService::engineDisplayName(OcrEngineKind kind)
 {
 	switch (kind) {
 	case OcrEngineKind::PpOcrV6: return L"PP-OCRv6";
+	case OcrEngineKind::OneOcr: return L"OneOCR (Win11)";
 	case OcrEngineKind::System: return L"系统 OCR";
 	}
 	return L"OCR";
@@ -25,28 +27,42 @@ std::wstring OcrService::engineDisplayName(OcrEngineKind kind)
 
 namespace {
 	// 设置里存的是「偏好」，实际跑哪个引擎由可用性决定：
+	//   · OneOCR 自动探测 Win11 截图工具自带文件，可用即进候选（零体积、极快）；
 	//   · PP-OCRv6 要另下组件（运行时 + 模型），不可用就不进候选；
-	//   · 系统 OCR 是 Windows 自带的，始终进候选（真缺语言包时它自己的报错最准）。
-	// 所以偏好 PP-OCRv6、但用户没下载离线组件时，候选里只剩系统 OCR —— 直接走系统识别，
-	// 而不是先试一遍 PP-OCRv6、再把「运行时未安装」当成识别结果抛给用户。
-	std::vector<OcrEngineKind> engineOrder(OcrEngineKind prefer, bool ppOcrReady)
+	//   · 系统 OCR 是 Windows 自带的，始终进候选。
+	std::vector<OcrEngineKind> engineOrder(OcrEngineKind prefer, bool oneOcrReady, bool ppOcrReady)
 	{
 		std::vector<OcrEngineKind> order;
-		const bool systemFirst = (prefer == OcrEngineKind::System);
-		if (systemFirst) order.push_back(OcrEngineKind::System);
-		if (ppOcrReady) order.push_back(OcrEngineKind::PpOcrV6);
-		if (!systemFirst) order.push_back(OcrEngineKind::System);
+		auto push = [&](OcrEngineKind k) {
+			for (auto cur : order) if (cur == k) return;
+			order.push_back(k);
+		};
+		if (prefer == OcrEngineKind::OneOcr) {
+			if (oneOcrReady) push(OcrEngineKind::OneOcr);
+			if (ppOcrReady) push(OcrEngineKind::PpOcrV6);
+			push(OcrEngineKind::System);
+		}
+		else if (prefer == OcrEngineKind::System) {
+			push(OcrEngineKind::System);
+			if (oneOcrReady) push(OcrEngineKind::OneOcr);
+			if (ppOcrReady) push(OcrEngineKind::PpOcrV6);
+		}
+		else {
+			if (ppOcrReady) push(OcrEngineKind::PpOcrV6);
+			if (oneOcrReady) push(OcrEngineKind::OneOcr);
+			push(OcrEngineKind::System);
+		}
 		return order;
 	}
 
-	// 原生引擎的 SEH 隔离放在引擎内部（LwPpOcrEngine::callNativeRun，持锁函数的下层）：
+	// 原生引擎的 SEH 隔离放在引擎内部（LwPpOcrEngine::callNativeRun / OneOcrEngine::callNativeRun）：
 	// SEH 不会展开中间帧，放在这一层会让引擎的互斥量析构不到、永久卡住。这里只管
 	// C++ 侧的异常（内存不足等），见下面 recognize 里的 try/catch。
 	OcrResult runEngine(OcrEngineKind kind, int w, int h, const BYTE* bgra)
 	{
-		return kind == OcrEngineKind::PpOcrV6
-			? LwPpOcrEngine::recognize(w, h, bgra)
-			: SystemOcr::recognize(w, h, bgra);
+		if (kind == OcrEngineKind::OneOcr) return OneOcrEngine::recognize(w, h, bgra);
+		if (kind == OcrEngineKind::PpOcrV6) return LwPpOcrEngine::recognize(w, h, bgra);
+		return SystemOcr::recognize(w, h, bgra);
 	}
 }
 
@@ -62,7 +78,8 @@ namespace {
 OcrResult OcrService::recognize(int w, int h, const BYTE* bgra)
 {
 	const auto prefer = static_cast<OcrEngineKind>(Setting::get()->getOcrEngine());
-	const std::vector<OcrEngineKind> order = engineOrder(prefer, LwPpOcrEngine::isInstalled());
+	const std::vector<OcrEngineKind> order = engineOrder(prefer,
+		OneOcrEngine::isAvailable(), LwPpOcrEngine::isInstalled());
 
 	OcrResult firstFailure;
 	for (size_t i = 0; i < order.size(); ++i) {

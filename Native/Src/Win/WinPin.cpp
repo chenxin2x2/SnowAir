@@ -19,6 +19,7 @@
 #include "../Tool/ToolOcr.h"
 #include "../Ocr/OcrService.h"
 #include "../Ocr/LwPpOcrEngine.h"
+#include "../Ocr/OneOcrEngine.h"
 #include "../Translate/BergamotEngine.h"
 #include "../App.h"                 // 贴图全关后回收空闲资源
 #include "../Lang.h"
@@ -224,6 +225,7 @@ void WinPin::onClosed()
 	// 与截图窗一致：这张贴图收工就把它们还回去，下次要用再重建。
 	// releaseIfIdle：本贴图的后台识别可能还没跑完，UI 线程不能在这里阻塞等它。
 	LwPpOcrEngine::releaseIfIdle();
+	OneOcrEngine::releaseIfIdle();
 	BergamotEngine::release();
 	shapeHover = nullptr;
 	editingText = nullptr;
@@ -2049,6 +2051,7 @@ void WinPin::applyOcrResult(unsigned gen, OcrResult result, std::vector<BYTE> px
 	// 仅在更换贴图或重新识别时重建，避免其随贴图长期驻留。
 	// 用 releaseIfIdle：另一张贴图的识别可能正跑着，UI 线程不能在这里等它。
 	LwPpOcrEngine::releaseIfIdle();
+	OneOcrEngine::releaseIfIdle();
 	refresh();
 }
 

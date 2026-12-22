@@ -15,6 +15,8 @@
 #include "Win/LongMatch.h"
 #include "Translate/FreeWebTranslate.h"
 #include "Translate/TranslateService.h"
+#include "Ocr/OcrService.h"
+#include "Ocr/OneOcrEngine.h"
 #include <cstdio>
 
 namespace
@@ -880,6 +882,17 @@ int RunSelfTest()
 		check(FreeWebTranslate::normalizeCustomEndpoint(L"http://127.0.0.1:11434/v1")
 			== L"http://127.0.0.1:11434/v1/chat/completions",
 			L"自定义翻译地址：本机 OpenAI 兼容 Base URL 自动补全");
+	}
+
+	// —— OneOCR (Win11) 探测与空输入安全检查 ——
+	{
+		check(OcrService::engineDisplayName(OcrEngineKind::OneOcr) == L"OneOCR (Win11)",
+			L"OneOCR 显示名正确");
+		const bool avail = OneOcrEngine::isAvailable();
+		(void)avail;
+		const OcrResult empty = OneOcrEngine::recognize(0, 0, nullptr);
+		check(!empty.ok && empty.engineUsed == OcrEngineKind::OneOcr,
+			L"OneOCR 空输入安全拒绝");
 	}
 
 	if (g_log)

@@ -9,6 +9,8 @@ enum class OcrEngineKind {
 	System = 4,
 	// 5 原为云识别（API 配置）：Lite 版不提供，保留数值只为兼容旧配置（运行时按 PP-OCRv6 处理）。
 	Cloud = 5,
+	// 6：Windows 11 截图工具内置的本地高速 OneOCR（oneocr.dll + oneocr.onemodel）
+	OneOcr = 6,
 };
 
 struct OcrRegion {

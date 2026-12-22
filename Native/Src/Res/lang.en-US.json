@@ -638,6 +638,7 @@
     "fnOcrResultOverlay": "In-place overlay",
     "fnOcrResultReflow": "Reflowed text",
     "fnOcrSystem": "System OCR",
+    "fnOcrOneOcr": "OneOCR (Win11)",
     "fnScreenshotDir": "Screenshot folder",
     "fnRecordDir": "Recording folder",
     "fnTransService": "Translate Service",

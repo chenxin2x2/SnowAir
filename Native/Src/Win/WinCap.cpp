@@ -24,6 +24,7 @@
 #include "../Translate/TranslateService.h"
 #include "../Translate/BergamotEngine.h"
 #include "../Ocr/LwPpOcrEngine.h"
+#include "../Ocr/OneOcrEngine.h"
 #include "../CommandKeys.h"
 #include "../Tool/ToolVideo.h"
 #include "../Tool/ToolLong.h"
@@ -4449,6 +4450,7 @@ void WinCap::onClosed()
     // 没有继续留着的理由 —— lw_ocr_free 会把引擎内存真正交还，下次要用再重建。
     // releaseIfIdle：贴图那边的后台识别可能正跑着，UI 线程不能在这里等它收尾。
     LwPpOcrEngine::releaseIfIdle();
+    OneOcrEngine::releaseIfIdle();
     // 会话结束：把那几条临时全局键从钩子上撤掉（幂等，本来没挂也安全）
     syncGlobalCommandKeys(0);
     stopKeyOverlay();

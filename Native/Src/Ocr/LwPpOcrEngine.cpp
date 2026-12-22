@@ -11,11 +11,14 @@
 #include <string>
 #include <vector>
 #include <intrin.h>
+#include <winrt/Windows.System.Threading.h>
 
 namespace {
 
 // 识别置信度下限：低于它的行整行丢弃（对齐 PP-OCR 官方后处理的 drop_score=0.5）
 constexpr float kMinScore = 0.5f;
+// 空闲延迟回收时长：3 分钟内连续截图识别复用已加载引擎（消除冷启动开销），超时后再释放回内存
+constexpr ULONGLONG kIdleReleaseMs = 180'000;
 
 // 输出容量上限：运行时返回的容量/行数来自外部 DLL，不能直接当作可信值使用。
 constexpr uint32_t kMaxLineCapacity = 8192;
@@ -49,6 +52,8 @@ lw_ocr* g_ocr{ nullptr };
 // 之后再调用一律直接返回错误，也不再走 free/FreeLibrary —— 对一个已经崩坏的引擎
 // 再做析构同样是踩雷。重启程序即可恢复。
 std::atomic<bool> g_poisoned{ false };
+std::atomic<ULONGLONG> g_lastUsedTick{ 0 };
+std::atomic<unsigned> g_idleTimerGen{ 0 };
 
 // 输出缓冲：容量按 lw_ocr_get_info 报的上限一次性分配，之后复用（不随识别次数增长）
 std::vector<lw_ocr_line> g_lines;
@@ -358,6 +363,7 @@ OcrResult LwPpOcrEngine::recognize(int w, int h, const BYTE* bgra)
 		return r;
 	}
 
+	g_lastUsedTick.store(GetTickCount64(), std::memory_order_relaxed);
 	std::lock_guard<std::mutex> lock(g_mtx);
 	std::wstring err;
 	if (!ensureEngine(err)) {
@@ -700,6 +706,7 @@ OcrResult LwPpOcrEngine::recognize(int w, int h, const BYTE* bgra)
 
 	// 收尾：把「引擎不可用」这个信号一并带出去（与「跑通了但没认出字」区分开）
 	auto finishWith = [&](std::vector<RawLine> lines) {
+		g_lastUsedTick.store(GetTickCount64(), std::memory_order_relaxed);
 		OcrResult out = Finish(lines, w, h, err);
 		out.engineUnavailable = engineFailed;
 		return out;
@@ -741,10 +748,26 @@ namespace {
 		std::vector<char>().swap(g_text);
 		std::vector<BYTE>().swap(g_bgr);
 	}
+
+	void scheduleIdleCheck()
+	{
+		const unsigned gen = ++g_idleTimerGen;
+		try {
+			winrt::Windows::System::Threading::ThreadPoolTimer::CreateTimer(
+				[gen](const winrt::Windows::System::Threading::ThreadPoolTimer&) {
+					if (g_idleTimerGen.load(std::memory_order_relaxed) != gen) return;
+					LwPpOcrEngine::releaseIfIdle();
+				},
+				std::chrono::milliseconds(kIdleReleaseMs + 5000));
+		}
+		catch (...) {
+		}
+	}
 }
 
 void LwPpOcrEngine::release()
 {
+	++g_idleTimerGen;
 	// 引擎已作废时不需要（也不能）再碰它：直接按空操作返回，别把调用方卡在锁上
 	if (g_poisoned.load(std::memory_order_relaxed)) return;
 	std::lock_guard<std::mutex> lock(g_mtx);
@@ -758,5 +781,15 @@ void LwPpOcrEngine::releaseIfIdle()
 	// 贴图识别已经挪到后台线程，关窗时若正好在识别，阻塞几秒就是"关个贴图卡住"。
 	std::unique_lock<std::mutex> lock(g_mtx, std::try_to_lock);
 	if (!lock.owns_lock()) return;
+	if (!g_ocr && !g_mod) return;
+	// 3 分钟内刚用过：保留热引擎，避免每次截图都要重新加载 DLL 与 30MB 模型；
+	// 安排一次后台延迟检查，真正闲置满 3 分钟后再回收内存。
+	const ULONGLONG last = g_lastUsedTick.load(std::memory_order_relaxed);
+	const ULONGLONG now = GetTickCount64();
+	if (last != 0 && now >= last && (now - last) < kIdleReleaseMs) {
+		scheduleIdleCheck();
+		return;
+	}
 	releaseLocked();
+	SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
 }

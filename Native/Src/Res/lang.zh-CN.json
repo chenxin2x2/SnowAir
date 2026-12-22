@@ -638,6 +638,7 @@
     "fnOcrResultOverlay": "原位覆盖",
     "fnOcrResultReflow": "文本重排",
     "fnOcrSystem": "系统 OCR",
+    "fnOcrOneOcr": "OneOCR (Win11)",
     "fnScreenshotDir": "截图文件路径",
     "fnRecordDir": "录屏文件路径",
     "fnTransService": "翻译服务",

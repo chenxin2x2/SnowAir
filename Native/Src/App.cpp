@@ -20,6 +20,7 @@
 #include "./Win/ClipPin.h"
 #include "./Win/WinClipboard.h"
 #include "Ocr/LwPpOcrEngine.h"
+#include "Ocr/OneOcrEngine.h"
 #include "Translate/BergamotEngine.h"
 #include "Plugin/PluginHost.h"
 #include "SingleInstance.h"
@@ -121,6 +122,7 @@ namespace {
         // 识别 / 翻译引擎常驻几十到几百 MB，只有贴图和截图会用，这里一并还回去。
         // 识别可能还有贴图的后台任务在跑：不阻塞 UI（下次收工点再还）。
         LwPpOcrEngine::releaseIfIdle();
+        OneOcrEngine::releaseIfIdle();
         BergamotEngine::release();
         // 标注复制缓冲里的形状可能还挂着设备资源，拆设备前先清掉
         AnnotHost::clearShapeClipboard();

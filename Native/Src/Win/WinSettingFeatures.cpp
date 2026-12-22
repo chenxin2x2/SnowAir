@@ -11,6 +11,7 @@
 #include "../Ocr/OcrRuntimeManager.h"
 #include "../Ocr/OcrPackVariant.h"
 #include "../Ocr/LwPpOcrEngine.h"
+#include "../Ocr/OneOcrEngine.h"
 #include "../Translate/TranslateTypes.h"
 #include "../Translate/TranslateService.h"
 #include "../Plugin/PluginHost.h"
@@ -1444,13 +1445,18 @@ void WinSettingFeatures::buildOcr(Ling::Node* p)
 
 	std::vector<std::wstring> labels;
 	std::vector<int> engines;
+	if (OneOcrEngine::isAvailable()) {
+		labels.push_back(Lang::get(L"setting.fnOcrOneOcr"));
+		engines.push_back(static_cast<int>(OcrEngineKind::OneOcr));
+	}
 	if (!installed.empty()) { labels.push_back(L"PP-OCRv6"); engines.push_back(0); }
-	// 文本识别模型默认只有「系统 OCR」
+	// 文本识别模型始终保留「系统 OCR」兜底
 	labels.push_back(Lang::get(L"setting.fnOcrSystem")); engines.push_back(4);
 	int cur = 0;
 	for (int i = 0; i < (int)engines.size(); i++) {
 		if (engines[i] == s->getOcrEngine()) { cur = i; break; }
 	}
+	// 如果偏好值 0（默认）但未装 PP-OCRv6、且本机有 OneOCR，cur=0 正好对应 OneOCR（与 OcrService 实际顺序一致）
 	{
 		// 固定 50% 列容器：每列 = 半栏 − 半个列距，落单时也保持半宽
 		// （grid2Cells 按 flex 分配，单项会被拉满整行）
@@ -1475,7 +1481,8 @@ void WinSettingFeatures::buildOcr(Ling::Node* p)
 				if (i < 0 || i >= (int)engines.size()) return;
 				const bool changed = Setting::get()->getOcrEngine() != engines[i];
 				Setting::get()->setOcrEngine(engines[i]);
-				// 切到系统 OCR 时「模型规格」要收起来（反之亦然），按需重建本页
+				syncRestoreState();
+				// 切离/切回 PP-OCRv6 时「模型规格」要收起或展开，按需重建本页
 				if (changed) this->deferRebuildTab(3);
 			}, true);
 
