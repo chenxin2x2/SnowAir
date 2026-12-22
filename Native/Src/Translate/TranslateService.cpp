@@ -5,6 +5,7 @@
 #include "FreeWebTranslate.h"
 #include "BergamotEngine.h"
 #include "../Setting.h"
+#include "../RunLog.h"
 #include <thread>
 #include <algorithm>
 #include <future>
@@ -195,7 +196,11 @@ void TranslateService::translateSegments(const std::vector<std::wstring>& segmen
 			return;
 		}
 
+		const ULONGLONG totalT0 = GetTickCount64();
 		auto chain = providerChain(base.provider, req.sourceLang, req.targetLang);
+		RunLog::info(L"translate: start provider=" + (chain.empty() ? L"" : chain[0])
+			+ L" segments=" + std::to_wstring(segments.size())
+			+ L" dir=" + req.sourceLang + L"->" + req.targetLang);
 
 		TranslateResult r;
 		r.ok = true;
@@ -268,7 +273,10 @@ void TranslateService::translateSegments(const std::vector<std::wstring>& segmen
 				TranslateRequest one = req;
 				one.sourceLang = plans[i].sourceLang;
 				one.text = text;
+				const ULONGLONG bt0 = GetTickCount64();
 				auto tr = runChain(one, chain);
+				const ULONGLONG bCost = GetTickCount64() - bt0;
+				size_t gotLines = 0;
 				if (tr.ok) {
 					std::vector<std::wstring> lines;
 					size_t start = 0;
@@ -290,6 +298,7 @@ void TranslateService::translateSegments(const std::vector<std::wstring>& segmen
 						}
 						if (nonEmpty.size() == end - i) lines = std::move(nonEmpty);
 					}
+					gotLines = lines.size();
 					if (lines.size() == end - i) {
 						for (size_t k = i; k < end; k++) translated[k] = std::move(lines[k - i]);
 						okCount += end - i;
@@ -304,25 +313,49 @@ void TranslateService::translateSegments(const std::vector<std::wstring>& segmen
 					if (lastErr.empty()) lastErr = tr.error.empty() ? L"未知错误" : tr.error;
 					batchFatalFail = true;
 				}
+				RunLog::info(L"translate: batch want=" + std::to_wstring(end - i)
+					+ L" got=" + std::to_wstring(gotLines)
+					+ L" matched=" + std::to_wstring(batched ? 1 : 0)
+					+ L" ok=" + std::to_wstring(tr.ok ? 1 : 0)
+					+ L" cost=" + std::to_wstring(bCost) + L"ms");
 			}
 			if (!batched && !batchFatalFail) {
-				for (size_t k = i; k < end; k++) {
-					TranslateRequest one = req;
-					one.sourceLang = plans[k].sourceLang;
-					one.text = segments[k];
-					auto tr = runChain(one, chain);
-					if (tr.ok) {
-						translated[k] = tr.text;
-						r.providerUsed = tr.providerUsed;
-						okCount++;
+				// 批量行数未对齐时兜底逐段翻译：最多 4 路并发，避免串行放大 N 倍耗时
+				const size_t count = end - i;
+				constexpr size_t kMaxConc = 4;
+				for (size_t off = 0; off < count; off += kMaxConc) {
+					const size_t batchN = (std::min)(kMaxConc, count - off);
+					std::vector<std::future<TranslateResult>> futs;
+					futs.reserve(batchN);
+					for (size_t j = 0; j < batchN; ++j) {
+						const size_t k = i + off + j;
+						TranslateRequest one = req;
+						one.sourceLang = plans[k].sourceLang;
+						one.text = segments[k];
+						auto localChain = chain;
+						futs.push_back(std::async(std::launch::async, [one, localChain]() mutable {
+							return runChain(one, localChain);
+						}));
 					}
-					else {
-						translated[k] = segments[k];
-						if (lastErr.empty()) lastErr = tr.error.empty() ? L"未知错误" : tr.error;
-						if (exclusiveCustom) {
-							for (size_t rest = k + 1; rest < end; rest++) translated[rest] = segments[rest];
-							break;
+					bool hitCustomErr = false;
+					for (size_t j = 0; j < batchN; ++j) {
+						const size_t k = i + off + j;
+						auto tr = futs[j].get();
+						if (tr.ok) {
+							translated[k] = tr.text;
+							r.providerUsed = tr.providerUsed;
+							okCount++;
 						}
+						else {
+							translated[k] = segments[k];
+							if (lastErr.empty()) lastErr = tr.error.empty() ? L"未知错误" : tr.error;
+							if (exclusiveCustom) hitCustomErr = true;
+						}
+					}
+					if (hitCustomErr) {
+						for (size_t rest = i + off + batchN; rest < end; ++rest)
+							translated[rest] = segments[rest];
+						break;
 					}
 				}
 			}
@@ -347,6 +380,11 @@ void TranslateService::translateSegments(const std::vector<std::wstring>& segmen
 			r.partial = true;
 			r.error = lastErr;
 		}
+		RunLog::info(L"translate: done provider=" + r.providerUsed
+			+ L" ok=" + std::to_wstring(r.ok ? 1 : 0)
+			+ L" partial=" + std::to_wstring(r.partial ? 1 : 0)
+			+ L" cost=" + std::to_wstring(GetTickCount64() - totalT0) + L"ms"
+			+ (r.error.empty() ? L"" : (L" err=" + r.error)));
 		if (cb) cb(r);
 	}).detach();
 }

@@ -4,6 +4,7 @@
 #include "LwPpOcrEngine.h"
 #include "OneOcrEngine.h"
 #include "../Setting.h"
+#include "../RunLog.h"
 
 #include <vector>
 #include <new>
@@ -77,12 +78,14 @@ namespace {
 // 以及任何非法值都落进 else 分支，按 PP-OCRv6 偏好处理。
 OcrResult OcrService::recognize(int w, int h, const BYTE* bgra)
 {
+	const ULONGLONG t0 = GetTickCount64();
 	const auto prefer = static_cast<OcrEngineKind>(Setting::get()->getOcrEngine());
 	const std::vector<OcrEngineKind> order = engineOrder(prefer,
 		OneOcrEngine::isAvailable(), LwPpOcrEngine::isInstalled());
 
 	OcrResult firstFailure;
 	for (size_t i = 0; i < order.size(); ++i) {
+		const ULONGLONG e0 = GetTickCount64();
 		OcrResult got;
 		try {
 			got = runEngine(order[i], w, h, bgra);
@@ -99,10 +102,19 @@ OcrResult OcrService::recognize(int w, int h, const BYTE* bgra)
 			got.error = L"OCR 引擎运行异常";
 			got.engineUnavailable = true;
 		}
+		const ULONGLONG eCost = GetTickCount64() - e0;
 		if (got.ok) {
 			got.fellBack = (i > 0);   // 不是首选引擎给的结果
+			RunLog::info(L"ocr: size=" + std::to_wstring(w) + L"x" + std::to_wstring(h)
+				+ L" used=" + engineDisplayName(got.engineUsed)
+				+ L" fallback=" + std::to_wstring(got.fellBack ? 1 : 0)
+				+ L" regions=" + std::to_wstring(got.regions.size())
+				+ L" cost=" + std::to_wstring(eCost) + L"ms total=" + std::to_wstring(GetTickCount64() - t0) + L"ms");
 			return got;
 		}
+		RunLog::warn(L"ocr: engine=" + engineDisplayName(order[i])
+			+ L" unavailable=" + std::to_wstring(got.engineUnavailable ? 1 : 0)
+			+ L" cost=" + std::to_wstring(eCost) + L"ms err=" + got.error);
 		if (!got.engineUnavailable) return got;
 		if (i == 0) firstFailure = got;
 	}

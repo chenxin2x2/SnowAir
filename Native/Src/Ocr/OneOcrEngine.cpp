@@ -305,12 +305,14 @@ bool ensureEngine(std::wstring& err)
 		return false;
 	}
 
+	const ULONGLONG initT0 = GetTickCount64();
 	int64_t initOpts = 0, pipeline = 0, procOpts = 0;
 	NativeInitArgs args{ &api, modelAnsi.c_str(), kOneOcrModelKey, &initOpts, &pipeline, &procOpts, 0 };
 	const int rc = callNativeInit(&args);
 	if (rc == -1) {
 		g_poisoned.store(true, std::memory_order_relaxed);
 		err = L"OneOCR 初始化崩溃（已拦截）";
+		RunLog::error(L"oneocr: init crashed");
 		return false;
 	}
 	if (rc != 0) {
@@ -320,6 +322,7 @@ bool ensureEngine(std::wstring& err)
 		FreeLibrary(mod);
 		err = L"OneOCR 管线初始化失败（阶段 " + std::to_wstring(rc)
 			+ L"，代码 " + std::to_wstring(args.code) + L"）";
+		RunLog::error(L"oneocr: " + err);
 		return false;
 	}
 
@@ -328,6 +331,7 @@ bool ensureEngine(std::wstring& err)
 	g_initOpts = initOpts;
 	g_pipeline = pipeline;
 	g_procOpts = procOpts;
+	RunLog::info(L"oneocr: init ok cost=" + std::to_wstring(GetTickCount64() - initT0) + L"ms");
 	return true;
 }
 

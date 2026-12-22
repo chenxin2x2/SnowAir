@@ -2,6 +2,7 @@
 #include "FreeWebTranslate.h"
 #include "../Net/HttpClient.h"
 #include "../Setting.h"
+#include "../RunLog.h"
 #include <cstring>
 #include <cstdio>
 #include <cstddef>
@@ -769,6 +770,72 @@ bool parseOpenAiReply(const std::string& body, std::wstring& out, std::wstring& 
 	}
 }
 
+bool isOpenRouterUrl(const std::wstring& url)
+{
+	std::wstring lower = url;
+	for (auto& c : lower) c = (wchar_t)towlower(c);
+	return lower.find(L"openrouter.ai") != std::wstring::npos;
+}
+
+std::vector<std::wstring> splitLinesRaw(const std::wstring& s)
+{
+	std::vector<std::wstring> lines;
+	size_t start = 0;
+	for (size_t i = 0; i <= s.size(); ++i) {
+		if (i != s.size() && s[i] != L'\n') continue;
+		std::wstring ln = s.substr(start, i - start);
+		if (!ln.empty() && ln.back() == L'\r') ln.pop_back();
+		lines.push_back(std::move(ln));
+		start = i + 1;
+	}
+	return lines;
+}
+
+// 解析形如 "[1] 译文一\n[2] 译文二" 的编号行，全部命中时严格按 1..expectedCount 拼回
+bool parseNumberedLines(const std::wstring& reply, size_t expectedCount, std::wstring& joinedOut)
+{
+	if (expectedCount < 2) return false;
+	std::vector<std::wstring> slots(expectedCount);
+	std::vector<bool> seen(expectedCount, false);
+	int curIdx = -1;
+	for (const auto& rawLine : splitLinesRaw(reply)) {
+		const std::wstring ln = trimWs(rawLine);
+		if (ln.empty()) continue;
+		int parsedNum = -1;
+		size_t bodyStart = 0;
+		if (ln.size() >= 3 && ln[0] == L'[') {
+			size_t p = 1;
+			int val = 0;
+			while (p < ln.size() && ln[p] >= L'0' && ln[p] <= L'9') {
+				val = val * 10 + (ln[p] - L'0');
+				++p;
+			}
+			if (p > 1 && p < ln.size() && ln[p] == L']' && val >= 1 && (size_t)val <= expectedCount) {
+				parsedNum = val - 1;
+				bodyStart = p + 1;
+				while (bodyStart < ln.size() && (ln[bodyStart] == L' ' || ln[bodyStart] == L'\t' || ln[bodyStart] == L':' || ln[bodyStart] == L'：'))
+					++bodyStart;
+			}
+		}
+		if (parsedNum >= 0) {
+			curIdx = parsedNum;
+			slots[(size_t)curIdx] = ln.substr(bodyStart);
+			seen[(size_t)curIdx] = true;
+		}
+		else if (curIdx >= 0) {
+			if (!slots[(size_t)curIdx].empty()) slots[(size_t)curIdx] += L' ';
+			slots[(size_t)curIdx] += ln;
+		}
+	}
+	for (bool ok : seen) if (!ok) return false;
+	joinedOut.clear();
+	for (size_t i = 0; i < expectedCount; ++i) {
+		if (i) joinedOut += L'\n';
+		joinedOut += slots[i];
+	}
+	return true;
+}
+
 TranslateResult customLlmTranslate(const TranslateRequest& req)
 {
 	TranslateResult r;
@@ -793,17 +860,37 @@ TranslateResult customLlmTranslate(const TranslateRequest& req)
 
 	const std::wstring sysPrompt =
 		L"你是一个专业翻译引擎，只输出最终译文，不要任何解释、前后缀或额外引号。"
-		L"多行文本请严格保持原有行数与顺序，一行对一行输出。";
+		L"遇到 [1] [2] 等编号多行输入时，必须严格保留相同的 [1]..[N] 编号逐行输出，不要合并或遗漏任何编号。";
+	const bool openRouter = isOpenRouterUrl(url);
 
 	std::wstring out;
 	for (auto& chunk : splitIndexText(text, kCustomChunkChars)) {
-		const std::wstring userPrompt = indexPrompt(req, chunk.text);
+		const auto chunkLines = splitLinesRaw(chunk.text);
+		const bool numbered = chunkLines.size() > 1;
+		std::wstring userPrompt;
+		if (numbered) {
+			std::wstring numberedBody;
+			for (size_t idx = 0; idx < chunkLines.size(); ++idx) {
+				if (idx) numberedBody += L'\n';
+				numberedBody += L"[" + std::to_wstring(idx + 1) + L"] " + chunkLines[idx];
+			}
+			userPrompt = indexPrompt(req, numberedBody);
+		}
+		else {
+			userPrompt = indexPrompt(req, chunk.text);
+		}
+
 		const int maxTokens = (int)std::min<size_t>(4096, chunk.text.size() * 4 + 256);
-		const std::string body = std::string("{\"model\":\"") + jsonEscape(model)
-			+ "\",\"messages\":[{\"role\":\"system\",\"content\":\"" + jsonEscape(sysPrompt)
-			+ "\"},{\"role\":\"user\",\"content\":\"" + jsonEscape(userPrompt) + "\"}]"
-			+ ",\"temperature\":0,\"max_tokens\":" + std::to_string(maxTokens)
-			+ ",\"stream\":false}";
+		auto buildBody = [&](bool disableReasoning) {
+			std::string b = std::string("{\"model\":\"") + jsonEscape(model)
+				+ "\",\"messages\":[{\"role\":\"system\",\"content\":\"" + jsonEscape(sysPrompt)
+				+ "\"},{\"role\":\"user\",\"content\":\"" + jsonEscape(userPrompt) + "\"}]"
+				+ ",\"temperature\":0,\"max_tokens\":" + std::to_string(maxTokens)
+				+ ",\"stream\":false";
+			if (disableReasoning) b += ",\"reasoning\":{\"enabled\":false}";
+			b += "}";
+			return b;
+		};
 
 		std::map<std::wstring, std::wstring> headers;
 		headers[L"Accept"] = L"application/json";
@@ -811,7 +898,23 @@ TranslateResult customLlmTranslate(const TranslateRequest& req)
 		headers[L"HTTP-Referer"] = L"https://github.com/CM-idea/SnowAir";
 		headers[L"X-Title"] = L"SnowAir";
 
-		auto resp = SnowHttp::post(url, body, L"application/json", headers);
+		const ULONGLONG t0 = GetTickCount64();
+		auto resp = SnowHttp::post(url, buildBody(openRouter), L"application/json", headers);
+		// 少数强制开启推理的模型在 OpenRouter 上对 reasoning.enabled=false 会回 400：自动去掉该字段重试一次
+		if (!resp.ok && openRouter && resp.status == 400) {
+			std::string lb = resp.body;
+			for (char& ch : lb) ch = (char)tolower((unsigned char)ch);
+			if (lb.find("reasoning") != std::string::npos || lb.find("mandatory") != std::string::npos) {
+				resp = SnowHttp::post(url, buildBody(false), L"application/json", headers);
+			}
+		}
+		const ULONGLONG cost = GetTickCount64() - t0;
+		RunLog::info(L"translate(custom): model=" + model
+			+ L" lines=" + std::to_wstring(chunkLines.size())
+			+ L" chars=" + std::to_wstring(chunk.text.size())
+			+ L" status=" + std::to_wstring(resp.status)
+			+ L" cost=" + std::to_wstring(cost) + L"ms");
+
 		if (!resp.ok) {
 			r.error = customHttpError(resp);
 			return r;
@@ -820,6 +923,11 @@ TranslateResult customLlmTranslate(const TranslateRequest& req)
 		if (!parseOpenAiReply(resp.body, piece, err)) {
 			r.error = std::move(err);
 			return r;
+		}
+		if (numbered) {
+			std::wstring parsed;
+			if (parseNumberedLines(piece, chunkLines.size(), parsed))
+				piece = std::move(parsed);
 		}
 		out += piece;
 		out += chunk.sep;
